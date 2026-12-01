@@ -164,10 +164,26 @@ export class RDPClient extends EventEmitter {
       // late data went into the new connection's framing buffer (#35).
       const isCurrent = () => this.socket === socket;
 
+      // A port that accepts the TCP connection but never sends the intro (not
+      // a DevTools server, or one that is stuck) must fail the attempt. The
+      // socket's inactivity timeout did that until it was removed (below).
+      const introTimer = setTimeout(() => {
+        if (introReceived) return;
+        this.removeListener("message", handleIntro);
+        if (isCurrent()) this.disconnect();
+        reject(
+          new Error(
+            `No RDP greeting from ${this.options.host}:${this.options.port} within ` +
+              `${this.options.timeout / 1000} s. Is it the MCP Bridge for Zotero's port?`
+          )
+        );
+      }, this.options.timeout);
+
       // Handler for the intro packet that arrives immediately after connection
       const handleIntro = (message: RDPResponse) => {
         if (!introReceived && isCurrent() && "applicationType" in message) {
           introReceived = true;
+          clearTimeout(introTimer);
           this.state.root = {
             actorID: "root",
             applicationType: message.applicationType as string,
@@ -203,15 +219,17 @@ export class RDPClient extends EventEmitter {
         if (isCurrent()) this.handleData(data);
       });
       socket.on("error", (err) => {
+        clearTimeout(introTimer);
         this.removeListener("message", handleIntro);
         // A replaced socket's attempt is failed by its close, which follows.
         if (isCurrent()) this.handleError(err, reject);
       });
       socket.on("close", () => {
+        clearTimeout(introTimer);
         // A close before the intro packet (bridge restarting, disconnect() or
-        // a socket timeout mid-handshake) must fail this attempt, or the
-        // attempt connect() shares would never settle and every later call
-        // would wait on it. That holds for a replaced socket too.
+        // the greeting timeout above) must fail this attempt, or the attempt
+        // connect() shares would never settle and every later call would
+        // wait on it. That holds for a replaced socket too.
         if (!introReceived) {
           this.removeListener("message", handleIntro);
           reject(
@@ -223,11 +241,14 @@ export class RDPClient extends EventEmitter {
         }
         if (isCurrent()) this.handleClose();
       });
-      socket.on("timeout", () => {
-        if (isCurrent()) this.handleTimeout();
-      });
 
-      socket.setTimeout(this.options.timeout);
+      // No socket inactivity timeout. It was the request timeout, so an
+      // evaluation that ran past it left the socket idle that long and the
+      // connection was torn down under it: the next call failed with "Not
+      // connected to Zotero" while the code was still running in Zotero. A
+      // dead peer is found by TCP keepalive (above) and the health check;
+      // each request keeps its own timeout, and the late reply of one that
+      // timed out goes to its tombstone (see sendMessage()).
     });
   }
 
@@ -468,9 +489,13 @@ export class RDPClient extends EventEmitter {
   }
 
   /**
-   * Send a raw RDP message and wait for response
+   * Send a raw RDP message and wait for response, at most `timeoutMs`
+   * (default: the client's timeout).
    */
-  async sendMessage<T extends RDPResponse>(message: Record<string, unknown>): Promise<T> {
+  async sendMessage<T extends RDPResponse>(
+    message: Record<string, unknown>,
+    timeoutMs: number = this.options.timeout
+  ): Promise<T> {
     if (!this.socket || !this.state.connected) {
       throw new Error(
         "Not connected to Zotero. Ensure:\n" +
@@ -493,7 +518,7 @@ export class RDPClient extends EventEmitter {
         const pending = this.pendingRequests.get(messageId);
         if (pending) pending.timedOut = true;
         reject(new Error(`Request timeout for ${message.type} to ${message.to}`));
-      }, this.options.timeout);
+      }, timeoutMs);
 
       this.pendingRequests.set(messageId, {
         resolve: resolve as (value: RDPResponse) => void,
@@ -616,15 +641,23 @@ export class RDPClient extends EventEmitter {
    * - Actor cache invalidation after TTL expires
    * - Automatic reconnection on recoverable errors
    * - Exponential backoff for consecutive failures
+   *
+   * `opts.timeoutMs` lets one evaluation wait longer (or shorter) than the
+   * client's timeout.
    */
-  async evaluateJS(code: string, retryCount = 0): Promise<EvaluateJSResponse> {
+  async evaluateJS(
+    code: string,
+    opts: { timeoutMs?: number } = {},
+    retryCount = 0
+  ): Promise<EvaluateJSResponse> {
     const maxRetries = 2;
+    const timeoutMs = opts.timeoutMs ?? this.options.timeout;
 
     // Check connection state and reconnect if needed
     if (!this.isConnected()) {
       if (retryCount < maxRetries) {
         await this.reconnect();
-        return this.evaluateJS(code, retryCount + 1);
+        return this.evaluateJS(code, opts, retryCount + 1);
       }
       throw new Error(
         "Not connected to Zotero. Ensure:\n" +
@@ -640,7 +673,7 @@ export class RDPClient extends EventEmitter {
       const healthy = await this.checkHealth();
       if (!healthy) {
         await this.reconnect();
-        return this.evaluateJS(code, retryCount + 1);
+        return this.evaluateJS(code, opts, retryCount + 1);
       }
     }
 
@@ -652,7 +685,7 @@ export class RDPClient extends EventEmitter {
 
     // Ensure we have a console actor
     if (!this.state.consoleActor) {
-      await this.ensureConsoleActor();
+      await this.acquireConsoleActor();
       this.consoleActorCachedAt = Date.now();
     }
 
@@ -661,12 +694,15 @@ export class RDPClient extends EventEmitter {
     }
 
     try {
-      const response = await this.sendMessage<EvaluateJSResponse>({
-        to: this.state.consoleActor,
-        type: "evaluateJSAsync",
-        text: code,
-        mapped: { await: true },
-      });
+      const response = await this.sendMessage<EvaluateJSResponse>(
+        {
+          to: this.state.consoleActor,
+          type: "evaluateJSAsync",
+          text: code,
+          mapped: { await: true },
+        },
+        timeoutMs
+      );
 
       // Success! Update health tracking
       this.lastSuccessfulOperation = Date.now();
@@ -676,6 +712,21 @@ export class RDPClient extends EventEmitter {
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       this.consecutiveFailures++;
+
+      // No answer in time: the code was delivered and is still running in
+      // Zotero (an evaluation cannot be cancelled). The connection stays up,
+      // and the result, when it comes, goes to the request's tombstone
+      // instead of a later call. Re-running blindly would run it twice.
+      // Every tool that evaluates code ends up here, but only
+      // zotero_execute_js takes a timeout, so the advice names it.
+      if (errorMessage.startsWith("Request timeout for evaluateJSAsync")) {
+        throw new Error(
+          `Zotero did not answer within ${timeoutMs / 1000} s. The code is still running in ` +
+            "Zotero (an evaluation cannot be cancelled), and its result will be discarded when " +
+            "it arrives. Check its effect before running it again. For a long operation, run " +
+            'it with zotero_execute_js and a larger "timeout" (in seconds, up to 600).'
+        );
+      }
 
       // Categorize errors based on Firefox RDP research
       const isActorError = errorMessage.includes("No such actor");
@@ -691,7 +742,7 @@ export class RDPClient extends EventEmitter {
         this.invalidateActorCache();
         // Small delay before retry - server may need time to stabilize
         await this.delay(100 * (retryCount + 1));
-        return this.evaluateJS(code, retryCount + 1);
+        return this.evaluateJS(code, opts, retryCount + 1);
       }
 
       // Connection errors: reconnect so the NEXT call works, but DO NOT
@@ -777,7 +828,7 @@ export class RDPClient extends EventEmitter {
     types: string[] = ["ConsoleAPI", "PageError"]
   ): Promise<GetCachedMessagesResponse> {
     if (!this.state.consoleActor) {
-      await this.ensureConsoleActor();
+      await this.acquireConsoleActor();
     }
 
     if (!this.state.consoleActor) {
@@ -789,6 +840,29 @@ export class RDPClient extends EventEmitter {
       type: "getCachedMessages",
       messageTypes: types,
     });
+  }
+
+  /**
+   * ensureConsoleActor(), tried twice more before giving up: after 250 ms,
+   * then after 1 s on a fresh connection. Nothing has been sent for
+   * evaluation at this point, so a retry can never run code twice. "Could
+   * not find Zotero console actor" used to end the call outright, typically
+   * right after a window opened or closed, while a single retry by hand
+   * brought the actor back every time.
+   */
+  private async acquireConsoleActor(): Promise<void> {
+    const delays = [250, 1000];
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.ensureConsoleActor();
+        return;
+      } catch (error) {
+        if (attempt >= delays.length) throw error;
+        this.invalidateActorCache();
+        await this.delay(delays[attempt]);
+        if (attempt === delays.length - 1) await this.reconnect();
+      }
+    }
   }
 
   /**
@@ -947,6 +1021,16 @@ export class RDPClient extends EventEmitter {
     "reflowActivity",
     "styleSheetsAdded",
     "styleSheetsRemoved",
+    // The root actor's notifications (devtools/server/actors/root.js sends
+    // them `from` root) and the descriptors' and watcher's. A reply never
+    // carries these types, but a request to the same actor may be pending
+    // when one arrives, and matching by actor would take it as the reply.
+    "tabListChanged",
+    "processListChanged",
+    "addonListChanged",
+    "serviceWorkerRegistrationListChanged",
+    "descriptor-destroyed",
+    "target-destroyed-form",
   ]);
 
   /**
@@ -961,6 +1045,36 @@ export class RDPClient extends EventEmitter {
   ]);
 
   /**
+   * Whether an event means the cached console actor can no longer be used.
+   *
+   * Every frameUpdate used to count, but a target announces its own window
+   * with a frameUpdate (`{frames: [{id, url}]}`) right after getTarget. So the
+   * actor fetched for one call was dropped before the next, every call made
+   * a new ParentProcessTarget, and the old ones lived on for the whole
+   * connection, each sending its own frameUpdate for every window opened or
+   * closed (traced on Zotero 11.0-beta.3: targets 6, 24, 42, 60... one per
+   * call; four events for one window closed after four calls). Now only the
+   * CURRENT target's report that its own window was destroyed counts
+   * (`{frames: [{id, destroy: true}]}` with the target's outerWindowID, or
+   * `destroyAll`); with the id unknown, any destroyed frame of the current
+   * target does. tabNavigated, tabDetached and workerListChanged still count.
+   */
+  private invalidatesConsoleActor(message: RDPResponse): boolean {
+    const type = message.type as string;
+    if (!RDPClient.ACTOR_INVALIDATING_EVENTS.has(type)) return false;
+    if (type !== "frameUpdate") return true;
+    const target = this.state.currentTab;
+    if (!target || message.from !== target.actorID) return false;
+    if (message.destroyAll) return true;
+    const frames = Array.isArray(message.frames)
+      ? (message.frames as Array<{ id?: number; destroy?: boolean }>)
+      : [];
+    return frames.some(
+      (f) => f.destroy === true && (target.outerWindowID === undefined || f.id === target.outerWindowID)
+    );
+  }
+
+  /**
    * Handle a parsed RDP message
    */
   private handleMessage(message: RDPResponse): void {
@@ -970,7 +1084,7 @@ export class RDPClient extends EventEmitter {
     if (messageType && RDPClient.EVENT_TYPES.has(messageType)) {
       // Check if this event invalidates our cached actors
       // Based on research: navigation/detach events make actors stale
-      if (RDPClient.ACTOR_INVALIDATING_EVENTS.has(messageType)) {
+      if (this.invalidatesConsoleActor(message)) {
         this.invalidateActorCache();
         this.emit("actorsInvalidated", messageType);
       }
@@ -1103,14 +1217,6 @@ export class RDPClient extends EventEmitter {
         }, this.options.reconnectDelay);
       }
     }
-  }
-
-  /**
-   * Handle socket timeout
-   */
-  private handleTimeout(): void {
-    this.emit("timeout");
-    this.disconnect();
   }
 
   /**

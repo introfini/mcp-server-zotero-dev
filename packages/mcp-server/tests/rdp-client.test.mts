@@ -286,12 +286,16 @@ describe("events from a socket that has been replaced (#35 item 3)", () => {
   /**
    * The state the issue describes: isConnected() finds the socket no longer
    * writable and counts the connection as down without destroying it, and
-   * the next connect() opens a new socket while the old one is still open.
-   * end() on the client's socket stands in for whatever stopped it being
-   * writable. The server keeps its side open (allowHalfOpen), so the old
-   * socket can still deliver data, and closes only when the test says so.
-   * listProcesses is held until release() and names the connection it came
-   * in on.
+   * the next connect() opens a new socket. end() on the client's socket
+   * stands in for whatever stopped it being writable. listProcesses is held
+   * until release() and names the connection it came in on.
+   *
+   * connect() destroys the old socket before it opens the new one, so the
+   * network can no longer reach the client through it, and its close has
+   * already fired by the time connect() returns. The tests therefore emit
+   * on the old Socket object itself: the isCurrent() guards are what keeps
+   * its handlers off the new connection, and an event the network can no
+   * longer produce would leave them untested.
    */
   async function withReplacedSocket() {
     const zotero = mainThread();
@@ -304,18 +308,26 @@ describe("events from a socket that has been replaced (#35 item 3)", () => {
     );
     const client = clientFor(server.port);
     await client.connect();
-    (client as unknown as { socket: net.Socket }).socket.end();
+    const oldSocket = (client as unknown as { socket: net.Socket }).socket;
+    oldSocket.end();
     // What getRdpClient() does for every tool call:
     if (!client.isConnected()) await client.connect();
     expect(server.conns).toHaveLength(2);
-    return { client, old: server.conns[0], zotero };
+    expect((client as unknown as { socket: net.Socket }).socket).not.toBe(oldSocket);
+    return { client, oldSocket, zotero };
+  }
+
+  /** An RDP packet framed as it arrives on the wire. */
+  function frame(packet: Packet): Buffer {
+    const json = JSON.stringify(packet);
+    return Buffer.from(`${Buffer.byteLength(json)}:${json}`);
   }
 
   it("does not let the old socket's close fail the new connection's requests or drop it", async () => {
-    const { client, old, zotero } = await withReplacedSocket();
+    const { client, oldSocket, zotero } = await withReplacedSocket();
     const reply = client.sendMessage({ to: "root", type: "listProcesses" });
     reply.catch(() => { /* asserted below; avoids an unhandled rejection while waiting */ });
-    old.sock.end(); // the old socket closes now, while the request waits on the new one
+    oldSocket.emit("close", false); // the old socket's close, while the request waits on the new one
     await delay(50);
     zotero.release();
     expect((await reply).processes).toEqual([{ actor: "process-on-conn1", isParent: true }]);
@@ -323,10 +335,10 @@ describe("events from a socket that has been replaced (#35 item 3)", () => {
   });
 
   it("does not take a late packet on the old socket as a reply on the new connection", async () => {
-    const { client, old, zotero } = await withReplacedSocket();
+    const { client, oldSocket, zotero } = await withReplacedSocket();
     const reply = client.sendMessage({ to: "root", type: "listProcesses" });
     reply.catch(() => { /* asserted below; avoids an unhandled rejection while waiting */ });
-    old.send({ from: "root", processes: [{ actor: "stale", isParent: true }] });
+    oldSocket.emit("data", frame({ from: "root", processes: [{ actor: "stale", isParent: true }] }));
     await delay(50);
     zotero.release();
     expect((await reply).processes).toEqual([{ actor: "process-on-conn1", isParent: true }]);

@@ -717,12 +717,14 @@ export class RDPClient extends EventEmitter {
       // Zotero (an evaluation cannot be cancelled). The connection stays up,
       // and the result, when it comes, goes to the request's tombstone
       // instead of a later call. Re-running blindly would run it twice.
+      // Every tool that evaluates code ends up here, but only
+      // zotero_execute_js takes a timeout, so the advice names it.
       if (errorMessage.startsWith("Request timeout for evaluateJSAsync")) {
         throw new Error(
           `Zotero did not answer within ${timeoutMs / 1000} s. The code is still running in ` +
             "Zotero (an evaluation cannot be cancelled), and its result will be discarded when " +
-            "it arrives. Check its effect before running it again; give long operations a " +
-            'larger "timeout".'
+            "it arrives. Check its effect before running it again. For a long operation, run " +
+            'it with zotero_execute_js and a larger "timeout" (in seconds, up to 600).'
         );
       }
 

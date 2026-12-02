@@ -72,8 +72,16 @@ describe("needsIIFEWrapper", () => {
     expect(needsIIFEWrapper("(async () => { await f(); return 2 })()")).toBe(false);
   });
 
-  it("uses a plain IIFE when nothing is awaited", () => {
-    expect(wrapInIIFE("// don't await\nreturn 1")).toBe("(() => {\n// don't await\nreturn 1\n})()");
+  it("uses a plain IIFE when the code has no await at all", () => {
+    expect(wrapInIIFE("// don't wait\nreturn 1")).toBe("(() => {\n// don't wait\nreturn 1\n})()");
+  });
+
+  it("uses the async IIFE when the only await is inside a template expression", () => {
+    // The skeleton masks the template whole, so deciding on it gave the plain
+    // IIFE here, and Zotero rejected it: "missing } in template string".
+    const code = "return `n=${await Promise.resolve(41) + 1}`";
+    expect(codeSkeleton(code)).not.toMatch(/\bawait\b/);
+    expect(wrapInIIFE(code).startsWith("(async () => {")).toBe(true);
   });
 });
 
@@ -187,6 +195,12 @@ describe.skipIf(!ready.client)("zotero_execute_js wrapping (live Zotero)", () =>
     const { response } = await evaluateUserCode(client, REPRO);
     expect(response.exceptionMessage).toBeUndefined();
     expect(await client.gripToValueAsync(response.result as GripValue)).toBe(42);
+  });
+
+  it("runs an await inside a template expression", async () => {
+    const { response } = await evaluateUserCode(client, "return `n=${await Promise.resolve(41) + 1}`");
+    expect(response.exceptionMessage).toBeUndefined();
+    expect(await client.gripToValueAsync(response.result as GripValue)).toBe("n=42");
   });
 
   it("reports what wrapped async code threw instead of an undefined result", async () => {

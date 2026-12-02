@@ -1,8 +1,8 @@
 /**
  * Deciding whether zotero_execute_js code needs an IIFE, and running it.
  *
- * Kept free of any import from index.ts so tests can load it without starting
- * the MCP server (see ping.ts for the same reason).
+ * Imports nothing from index.ts, so tests can load it without starting the
+ * MCP server (#33).
  *
  * The old detector stripped quoted strings with regexes BEFORE stripping
  * comments, so an apostrophe inside a `//` comment ("// Zotero's pane")
@@ -34,7 +34,9 @@ const REGEX_PREFIX_WORDS = new Set([
  * The code with every comment, string literal, template literal and regex
  * literal replaced by spaces (newlines kept), so keywords and braces can be
  * found by simple scanning. Template literals are masked whole, `${...}`
- * included: a `return` or `await` inside one is not top-level code anyway.
+ * included. A `return` inside one belongs to a nested function, but an
+ * `await` inside one is top-level code: `${await x}` in a top-level template
+ * is hidden from the skeleton, which is why wrapInIIFE() does not use it.
  */
 export function codeSkeleton(code: string): string {
   const out: string[] = [];
@@ -192,9 +194,15 @@ export const WRAPPED_ERROR_PREFIX = "\u0000mcp-error:";
  * reason at all: the reply only says `topLevelAwaitRejected`, and nothing
  * lands in the error console either, so `throw` inside async code read as
  * "Result: undefined" - a failure that looked like success.
+ *
+ * The choice reads the code as written, not its skeleton: the skeleton masks
+ * template literals whole, so `return \`${await x}\`` would get the plain
+ * IIFE and fail to parse ("missing } in template string", which no retry
+ * matches). An `await` that is only in a comment or a string costs nothing
+ * more than the async wrapper, which runs any code the plain one runs.
  */
 export function wrapInIIFE(code: string): string {
-  if (/\bawait\b/.test(codeSkeleton(code))) {
+  if (/\bawait\b/.test(code)) {
     return (
       `(async () => {\n` +
       `try {\n` +

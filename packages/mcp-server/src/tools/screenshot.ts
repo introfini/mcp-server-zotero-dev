@@ -6,6 +6,7 @@
 
 import type { Tool, TextContent, ImageContent } from "@modelcontextprotocol/sdk/types.js";
 import { getRdpClient } from "../rdp/session.js";
+import { optionalNumber } from "./tool-args.js";
 
 export const screenshotTool: Tool = {
   name: "zotero_screenshot",
@@ -52,11 +53,11 @@ export async function handleScreenshot(
   args: Record<string, unknown>
 ): Promise<(TextContent | ImageContent)[]> {
   const target = (args.target as string) || "main-window";
-  const windowId = args.windowId as number | undefined;
+  const windowId = optionalNumber(args, "windowId", { integer: true });
   const selector = args.selector as string | undefined;
   const highlightSelector = args.highlightSelector as string | undefined;
   const format = (args.format as string) || "png";
-  const scale = (args.scale as number) || 1;
+  const scale = optionalNumber(args, "scale") || 1;
 
   if (target === "element" && !selector) {
     throw new Error("selector is required when target='element'");

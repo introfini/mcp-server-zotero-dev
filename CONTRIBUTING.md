@@ -56,6 +56,7 @@ packages/mcp-server/tests/
 ├── listener-health.test.mts # bridge plugin: the health check leaves a live listener alone while Zotero's main thread is busy; opt-in (ZOTERO_STALL_TEST=1), run it alone, it freezes Zotero for about 16 s
 ├── session.test.mts        # importing any module in src/tools does not start the MCP server, plus rdp/session itself; no Zotero needed
 ├── js-wrap.test.mts        # zotero_execute_js: when code is wrapped in an IIFE, the retry, async errors; unit cases plus live ones
+├── tool-args.test.mts      # arguments that reach evaluated code: strings as literals, numbers and enums checked first; stub session, no Zotero needed
 └── db-tools.test.mts       # zotero_db_query, zotero_db_schema and zotero_db_stats over MCP stdio against a live Zotero (rebuilds dist/ first)
 ```
 

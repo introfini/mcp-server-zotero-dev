@@ -7,6 +7,7 @@
 import type { Tool, TextContent } from "@modelcontextprotocol/sdk/types.js";
 import { getRdpClient } from "../rdp/session.js";
 import { existsSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { installWithClient } from "./plugin-install.js";
 
 // Tool definitions
@@ -262,9 +263,9 @@ export async function handlePluginList(): Promise<TextContent[]> {
 export async function handlePluginInstall(
   args: Record<string, unknown>
 ): Promise<TextContent[]> {
-  const xpiPath = args.path as string;
+  const xpiPath = args.path;
 
-  if (!xpiPath) {
+  if (typeof xpiPath !== "string" || !xpiPath) {
     throw new Error("Missing required parameter: path");
   }
 
@@ -280,9 +281,12 @@ export async function handlePluginInstall(
 
   const client = await getRdpClient();
 
-  // We need to pass the file path to Zotero
-  // Zotero can install from file:// URLs
-  const fileUrl = `file://${xpiPath.replace(/\\/g, "/")}`;
+  // Zotero installs from a file:// URL. pathToFileURL percent-encodes the
+  // path, which "file://" + path did not: a "#" started a fragment and a "%"
+  // followed by two hex digits was decoded, so Zotero looked for another file.
+  // It also resolves a relative path and writes a Windows drive path as
+  // file:///C:/...
+  const fileUrl = pathToFileURL(xpiPath).href;
 
   return installWithClient(client, fileUrl, profileGuard);
 }

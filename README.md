@@ -160,7 +160,7 @@ That's it! No special launch flags, no configuration. 🎉
 
 | Tool | Description |
 |------|-------------|
-| `zotero_execute_js` | Execute JavaScript in Zotero's privileged context. Auto-wraps code with top-level `return` statements in IIFE. |
+| `zotero_execute_js` | Execute JavaScript in Zotero's privileged context. Auto-wraps code with a top-level `return` or `await` in an IIFE. Optional `timeout` in seconds (default 30, at most 600). |
 | `zotero_inspect_object` | Explore Zotero APIs - list methods and properties of any object (e.g., `Zotero.Items`) |
 | `zotero_open_preferences` | Open Zotero's settings window, optionally to a specific pane (built-in or plugin) |
 | `zotero_search_prefs` | Search/discover preferences by pattern (e.g., find all prefs containing "debug") |
@@ -203,7 +203,7 @@ That's it! No special launch flags, no configuration. 🎉
 | Tool | Description |
 |------|-------------|
 | `zotero_plugin_reload` | Hot reload your dev plugin |
-| `zotero_plugin_install` | Install plugin from XPI path |
+| `zotero_plugin_install` | Install plugin from XPI path and name the profile it went into. Optional `profile` guard: installs only if the running profile's path contains that text. |
 | `zotero_plugin_list` | List installed plugins with version/status |
 
 </details>

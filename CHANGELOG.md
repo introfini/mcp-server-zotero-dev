@@ -2,6 +2,26 @@
 
 All notable changes to MCP Server Zotero Dev will be documented in this file.
 
+## [1.2.0] - 2026-12-02
+
+### Added
+- **`zotero_ping` and `zotero_plugin_install` say which profile is running** ([#39](https://github.com/introfini/mcp-server-zotero-dev/pull/39), thanks to @mjthoraval). With several Zotero profiles on one machine, the bridge port answers for whichever profile is running, and nothing in the tools said which one that was: an install meant for a development profile once went into the real library's profile. `zotero_ping` now prints the profile directory, and `zotero_plugin_install` names the profile it installed into. Its new optional `profile` argument installs only if the running profile's directory contains that text (case-insensitive) and refuses before anything is installed otherwise. Calls without it behave as before.
+- **`zotero_execute_js` takes a `timeout`** in seconds, 30 by default and at most 600 ([#37](https://github.com/introfini/mcp-server-zotero-dev/pull/37), thanks to @mjthoraval), for code that legitimately runs longer than the default.
+
+### Fixed
+- **A timed-out evaluation no longer drops the connection** ([#37](https://github.com/introfini/mcp-server-zotero-dev/pull/37), thanks to @mjthoraval). The socket's inactivity timeout was the request timeout, so code running past it tore the connection down: the next call failed with `Not connected to Zotero` while the code kept running in Zotero, and retrying ran it twice. The connection now stays up, and the timeout error says the code is still running and its result will be discarded.
+- **Replies no longer reach the wrong request after a timeout** ([#35](https://github.com/introfini/mcp-server-zotero-dev/issues/35), [#36](https://github.com/introfini/mcp-server-zotero-dev/pull/36), [#37](https://github.com/introfini/mcp-server-zotero-dev/pull/37), thanks to @mjthoraval). A request that timed out was forgotten, so the reply its actor still owed answered the next request sent to that actor. The timed-out request now stays behind to take that reply and drop it. The root actor's list-change notifications (`tabListChanged`, `processListChanged` and the like) are handled as events instead of being taken as replies, overlapping reconnects share one attempt, and a late event from a replaced socket can no longer close or answer the new connection.
+- **The console actor is kept across calls** ([#37](https://github.com/introfini/mcp-server-zotero-dev/pull/37), thanks to @mjthoraval). Every `frameUpdate` invalidated the cached console actor, so each call could create a new target that lived for the rest of the connection. `Could not find Zotero console actor` is now retried twice before it is reported; nothing has run at that point, so the retry cannot run code twice.
+- **`zotero_execute_js` failed on code whose comments held an apostrophe, and hid async errors** ([#38](https://github.com/introfini/mcp-server-zotero-dev/pull/38), thanks to @mjthoraval). An apostrophe in a `//` comment hid a top-level `return` from the wrapping check, so the code went out unwrapped and failed with `await is only valid in async functions`. The check is now a one-pass scanner over comments, strings, template literals and regular expressions; a top-level `await` with no `return` is wrapped too, and both parse errors are retried wrapped. A rejected promise used to print `Result: undefined`; the error's name, message and stack are reported now.
+
+### Changed
+- **Tool modules load without starting the server** ([#33](https://github.com/introfini/mcp-server-zotero-dev/issues/33), [#43](https://github.com/introfini/mcp-server-zotero-dev/pull/43), thanks to @mjthoraval). `getRdpClient()` lived in `index.ts`, whose `main()` runs on import, so a test could not load a tool module without an MCP server coming up. The session moved to `src/rdp/session.ts`. No change at runtime.
+- **Tests are typechecked and linted** ([#26](https://github.com/introfini/mcp-server-zotero-dev/issues/26), [#42](https://github.com/introfini/mcp-server-zotero-dev/pull/42), thanks to @mjthoraval). `npm run typecheck` also checks `tests/` through `tsconfig.test.json`, and `npm run lint` covers `src` and `tests`.
+
+### Tests
+- **Database tools regression suite** ([#22](https://github.com/introfini/mcp-server-zotero-dev/pull/22), thanks to @hainingpan). `tests/db-tools.test.mts` drives `zotero_db_query`, `zotero_db_schema` and `zotero_db_stats` over MCP stdio against a live Zotero and guards the defects fixed in 1.1.3 and 1.1.5, which a mocked RDP layer cannot reproduce. It replaces `tests/db-stats.test.mts`.
+- `tests/rdp-client.test.mts` and `tests/rdp-live.test.mts` for the RDP fixes above, against a scripted RDP server and a live Zotero; `tests/js-wrap.test.mts`, `tests/plugin-install.test.mts` and `tests/session.test.mts` for the rest.
+
 ## [1.1.5] - 2026-11-15
 
 ### Fixed

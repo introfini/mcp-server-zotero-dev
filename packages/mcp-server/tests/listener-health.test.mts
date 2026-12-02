@@ -92,8 +92,11 @@ const BLOCK_MAIN_THREAD = `(() => {
 
 describe.skipIf(Boolean(notReady))("bridge health check vs a blocked main thread (live Zotero, #32)", () => {
   it("leaves the listener and its connections alone while Zotero's main thread is blocked", async () => {
-    // Longer than the stall: a quiet socket must not time out on our side.
-    const client = createClient({ port: RDP_PORT, timeout: 120000 });
+    // The default 30 s timeout. A quiet socket no longer times out on our side
+    // (#37 removed the socket inactivity timeout), and the timeout is also how
+    // long a reconnect waits for the greeting, which matters after a drop
+    // (see the read below).
+    const client = createClient({ port: RDP_PORT });
     client.setKeepaliveEnabled(false);
     let drops = 0;
     client.on("disconnected", () => { drops++; });
@@ -107,12 +110,23 @@ describe.skipIf(Boolean(notReady))("bridge health check vs a blocked main thread
       // `drops`: the connection held across the stall must still be the same
       // one, since a health check that closes the listener closes every
       // connection it accepted. Read the log even after a drop (evaluateJS
-      // reconnects), so a failure shows both pieces of evidence.
-      const newLines = (await evalString(client, READ_LIFECYCLE_LOG)).split("\n").slice(logBefore - 1);
+      // reconnects), so a failure shows both pieces of evidence. After a drop
+      // the client's automatic reconnect can land on the listener the old
+      // bridge reopens and then closes as unverified: TCP connects, no
+      // greeting ever comes, and the read waits out the greeting timeout and
+      // throws (seen on macOS, Zotero 10.0.9, plugin 1.0.6). One retry on a
+      // fresh connection gets the log.
+      let log: string;
+      try {
+        log = await evalString(client, READ_LIFECYCLE_LOG);
+      } catch {
+        log = await evalString(client, READ_LIFECYCLE_LOG);
+      }
+      const newLines = log.split("\n").slice(logBefore - 1);
       expect({ drops, outages: newLines.filter((l) => /FLAPPING|DOWN/.test(l)) })
         .toEqual({ drops: 0, outages: [] });
     } finally {
       client.disconnect();
     }
-  }, 90000);
+  }, 150000);
 });

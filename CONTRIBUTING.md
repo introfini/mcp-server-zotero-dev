@@ -53,6 +53,7 @@ packages/mcp-server/tests/
 ├── rdp-client.test.mts     # RDP client: late replies, the fallback, overlapping reconnects and replaced sockets, against a scripted server
 ├── rdp-live.test.mts       # RDP client: a timed-out evaluation runs once and the next calls get their own results, against a live Zotero
 ├── fake-rdp.mts            # not a test: the fake RDP server rdp-client.test.mts uses for timeouts and the console actor
+├── listener-health.test.mts # bridge plugin: the health check leaves a live listener alone while Zotero's main thread is busy; opt-in (ZOTERO_STALL_TEST=1), run it alone, it freezes Zotero for about 16 s
 ├── session.test.mts        # importing any module in src/tools does not start the MCP server, plus rdp/session itself; no Zotero needed
 ├── js-wrap.test.mts        # zotero_execute_js: when code is wrapped in an IIFE, the retry, async errors; unit cases plus live ones
 └── db-stats.test.mts       # zotero_db_stats over MCP stdio against a live Zotero (rebuilds dist/ first)

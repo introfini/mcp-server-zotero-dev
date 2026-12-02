@@ -7,23 +7,22 @@
  * The RDP session lives in src/rdp/session.ts, which has no side effects on
  * import; this checks every tool module, each loaded fresh.
  *
+ * The modules are read from src/tools rather than listed, so a tool module
+ * added later is checked without anyone remembering to add it here.
+ *
  * main() writes "MCP Server Zotero Dev starting..." with console.error before
  * its first await, so a spy installed before the import sees it if it runs.
  * No Zotero is needed.
  */
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const TOOL_MODULES: Record<string, () => Promise<unknown>> = {
-  database: () => import("../src/tools/database.js"),
-  execute: () => import("../src/tools/execute.js"),
-  inspect: () => import("../src/tools/inspect.js"),
-  interact: () => import("../src/tools/interact.js"),
-  logs: () => import("../src/tools/logs.js"),
-  ping: () => import("../src/tools/ping.js"),
-  plugins: () => import("../src/tools/plugins.js"),
-  scaffold: () => import("../src/tools/scaffold.js"),
-  screenshot: () => import("../src/tools/screenshot.js"),
-};
+const TOOLS_DIR = fileURLToPath(new URL("../src/tools/", import.meta.url));
+const TOOL_MODULES = readdirSync(TOOLS_DIR)
+  .filter((file) => file.endsWith(".ts"))
+  .sort();
 
 describe("importing a tool module does not start the MCP server (#33)", () => {
   beforeEach(() => {
@@ -33,10 +32,17 @@ describe("importing a tool module does not start the MCP server (#33)", () => {
     vi.restoreAllMocks();
   });
 
-  for (const [name, load] of Object.entries(TOOL_MODULES)) {
-    it(`tools/${name}`, async () => {
+  it("finds the tool modules", () => {
+    // An empty directory read would turn the cases below into zero tests
+    // and this describe into a silent pass.
+    expect(TOOL_MODULES).toContain("execute.ts");
+    expect(TOOL_MODULES).toContain("ping.ts");
+  });
+
+  for (const file of TOOL_MODULES) {
+    it(`tools/${file}`, async () => {
       const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-      await load();
+      await import(join(TOOLS_DIR, file));
       const started = errors.mock.calls.some((args) => String(args[0]).includes("MCP Server Zotero Dev starting"));
       expect(started).toBe(false);
     });

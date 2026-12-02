@@ -1,6 +1,6 @@
 /**
- * zotero_plugin_install's work, kept free of any import from index.ts so
- * tests can load it without starting the MCP server (see ping.ts).
+ * zotero_plugin_install's work. Imports nothing from index.ts, so tests can
+ * load it without starting the MCP server (#33).
  *
  * The result names the profile the plugin went into, and an optional
  * `profile` guard refuses to install into any other. With several Zotero

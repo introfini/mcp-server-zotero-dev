@@ -2,6 +2,46 @@
 
 All notable changes to MCP Server Zotero Dev will be documented in this file.
 
+## [1.1.5] - 2026-11-15
+
+### Fixed
+- **Parallel tool calls failed, or received each other's results** ([#34](https://github.com/introfini/mcp-server-zotero-dev/pull/34), thanks to @sachajw). MCP clients, Claude Code among them, often send several tool calls at once as their first action. Each call reached `connect()` while the client was still disconnected and opened its own socket on the same client, so all of them raced the intro packet and failed with `Could not find Zotero console actor`. Separately, `handleMessage` gave every reply to the oldest pending request, but RDP orders replies per actor, not across actors, and `evaluateJSAsync` results complete in any order, so parallel calls could get each other's results.
+
+  Concurrent callers now share one connection attempt, and a socket that closes before the intro rejects that attempt instead of leaving it pending forever. Replies go to the request they answer: an `evaluationResult` by the `resultID` its acknowledgment carried, any other reply to the oldest request sent to the actor it comes from. The client also counts as connected only once the intro arrives, not when TCP connects, which closes a gap where a call landing in between still skipped the shared attempt and received the intro as the reply to its first request (b2d3618).
+- **`zotero_db_stats` reported every library as `undefined`** ([#23](https://github.com/introfini/mcp-server-zotero-dev/issues/23)). The handler returned its payload as a raw object, and RDP object previews are one level deep, so the nested libraries array arrived as the string `"[Array]"`: the tool printed `Libraries (7)`, the length of that string, and one `undefined (undefined, ID: undefined)` line per character. It now uses the JSON round trip `zotero_db_query` and `zotero_db_schema` got in 1.1.3.
+
+### Added
+- **Tests for both fixes.** `tests/concurrency.test.mts` runs parallel first calls and out-of-order evaluations against a live Zotero, and the connection handshake against a scripted RDP server, so those cases also run without Zotero. `tests/db-stats.test.mts` drives `zotero_db_stats` over MCP stdio against a live Zotero.
+
+## [1.1.4] - 2026-09-20
+
+### Fixed
+- **`zotero_ping` printed a success banner when Zotero was unreachable** ([#24](https://github.com/introfini/mcp-server-zotero-dev/issues/24), [#31](https://github.com/introfini/mcp-server-zotero-dev/pull/31), thanks to @mjthoraval). `getTarget` on the parent `ProcessDescriptor` hands back the main window's global only while a Zotero window exists. Running windowless (on macOS the app stays in the Dock after the last window is closed) the target degrades to an empty `about:blank` frame where `typeof Zotero` is `"undefined"` and every tool fails with `Zotero is not defined`. The handler never looked at `.exception` on its four evals, so in exactly that state it reported `✓ Connected to [object Object] [object Object]` and told the user it was ready.
+
+  The tool moved to `src/tools/ping.ts` and now sends one JSON round-tripped probe instead of four raw reads, with three outcomes handled: an exception throws so the existing `✗ Cannot connect` branch prints it, an unreachable Zotero gets a dedicated `✗ Bridge reachable on port N, but Zotero is not` naming the state and how to leave it, and a reachable one builds the same banner as before from parsed JSON rather than from resolved grips. Reachability depends on an open window, not on the Zotero process, so a readiness check that only tests whether the port accepts a TCP connection cannot tell the two apart.
+
+### Added
+- **First tests in the tree.** `packages/mcp-server/tests/ping.test.mts` covers the three reply shapes a real Zotero produces, the `{type:"null"}` grip that `gripToValue` hands through as an object, and a live round trip that skips (with a warning) when no Zotero answers. `npm test` exits 0 instead of `No test files found`.
+
+### Docs
+- ARCHITECTURE.md: new **A Zotero window must be open** section next to the actor-hierarchy walkthrough, explaining why the RDP handshake succeeding says nothing about `Zotero` resolving.
+
+## [Plugin 1.0.6] - 2026-09-20
+
+### Fixed
+- **The bridge no longer claims a port it does not serve** ([#19](https://github.com/introfini/mcp-server-zotero-dev/issues/19), [#30](https://github.com/introfini/mcp-server-zotero-dev/pull/30), thanks to @mjthoraval). `openListener()` returned `true` as soon as `SocketListener.open()` resolved, which proves nothing: Mozilla server sockets bind with `SO_REUSEADDR`, so on Windows a second bind succeeds on a port another process already listens on. The plugin logged `SUCCESS - Server listening`, served nothing, and the health check reopened every 10s forever, each time as false as the first. macOS rejects the second bind with `EADDRINUSE`, so the existing `catch` already reported it there; the verification makes both platforms behave the same and covers every other way a listener can come up without serving.
+
+  `openListener()` now settles its own result with two checks: the same client-side probe the health check uses (something on the port answers with the RDP intro), and `DevToolsServer`'s connection counter advancing across that probe, which proves it was *our* server that accepted it. An intro sent by another Zotero holding the port leaves the counter untouched, and the probe alone cannot tell the two apart. On failure the listener is closed and the reason (`does not answer` / `is served by another process` / `open() failed`) is kept and quoted by the startup log and the health check.
+- **A missing DevTools connection counter is now reported instead of silently weakening the check.** `_nextConnID` is DevTools internals; if a future Firefox ESR renames it the verification degrades to the probe alone, which cannot detect a second Zotero on the port. The plugin now says so once, in both logs. One to re-check for Zotero 11 ([#27](https://github.com/introfini/mcp-server-zotero-dev/issues/27)).
+
+### Added
+- **Persistent lifecycle breadcrumbs** in `<profile>/mcp-rdp-events.log` ([#18](https://github.com/introfini/mcp-server-zotero-dev/pull/18), thanks to @mjthoraval). `log()` writes to `dump()`, lost unless Zotero was started from a console, and to `Zotero.debug()`, a no-op unless debug output is enabled, so a bridge that failed at boot left no durable trace at all: the MCP client said `Cannot connect to Zotero RDP` and nothing said whether Zotero was down, the plugin disabled, or the port held by someone else.
+
+  One line per lifecycle **transition**: `startup`, `listener OPEN`, `listener DOWN` with the reason, `listener RECOVERED` with the failed-check count and the seconds down, `shutdown`. Nothing is written per health-check tick, and no failure mode grows the file without bound: an outage costs two lines however long it lasts, and a listener that keeps dying and coming straight back costs one `FLAPPING` line and one `STEADY` line for the whole run, with the flaps counted in between. A healthy session writes three lines. A `startup` with no `shutdown` before it means Zotero was killed rather than exiting cleanly.
+
+### Docs
+- README: new **Checking what the bridge did** section under *Changing the RDP Port*, with a sample log and what each line means.
+
 ## [1.1.3] - 2026-08-17
 
 ### Fixed

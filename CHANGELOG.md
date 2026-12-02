@@ -22,6 +22,13 @@ All notable changes to MCP Server Zotero Dev will be documented in this file.
 - **Database tools regression suite** ([#22](https://github.com/introfini/mcp-server-zotero-dev/pull/22), thanks to @hainingpan). `tests/db-tools.test.mts` drives `zotero_db_query`, `zotero_db_schema` and `zotero_db_stats` over MCP stdio against a live Zotero and guards the defects fixed in 1.1.3 and 1.1.5, which a mocked RDP layer cannot reproduce. It replaces `tests/db-stats.test.mts`.
 - `tests/rdp-client.test.mts` and `tests/rdp-live.test.mts` for the RDP fixes above, against a scripted RDP server and a live Zotero; `tests/js-wrap.test.mts`, `tests/plugin-install.test.mts` and `tests/session.test.mts` for the rest.
 
+## [Plugin 1.0.7] - 2026-12-02
+
+### Fixed
+- **The health check no longer closes a live listener while Zotero is busy** ([#32](https://github.com/introfini/mcp-server-zotero-dev/issues/32), [#46](https://github.com/introfini/mcp-server-zotero-dev/pull/46), thanks to @mjthoraval). The bridge probes its own port every 10 s and gave the RDP intro packet 1500 ms of wall-clock time. The intro is written on Zotero's main thread, where the probe's timer also runs, so a main thread busy for longer than that made a live listener look dead. The health check then closed it, dropping every connected MCP client, and the reopen's own verification timed out the same way, so the fresh listener was closed too and the port refused connections until the next check. The lifecycle log showed it as `listener FLAPPING` or `listener DOWN ... does not answer (held by another process?)`.
+
+  The probe now spends its 1500 ms in 100 ms ticks, each costing the time since the previous one clamped to 50 to 200 ms: a dead listener on a free main thread still fails after about 1.5 s, while a blocked main thread only delays the intro. One check runs at a time, since a probe can now outlast the 10 s interval. `tests/listener-health.test.mts` reproduces the stall against a live Zotero; it is opt-in (`ZOTERO_STALL_TEST=1`) because it freezes Zotero for about 16 s.
+
 ## [1.1.5] - 2026-11-15
 
 ### Fixed

@@ -52,6 +52,7 @@ packages/mcp-server/tests/
 ├── rdp-client.test.mts     # RDP client: late replies, the fallback, overlapping reconnects and replaced sockets, against a scripted server
 ├── rdp-live.test.mts       # RDP client: a timed-out evaluation runs once and the next calls get their own results, against a live Zotero
 ├── fake-rdp.mts            # not a test: the fake RDP server rdp-client.test.mts uses for timeouts and the console actor
+├── session.test.mts        # importing any module in src/tools does not start the MCP server, plus rdp/session itself; no Zotero needed
 └── db-stats.test.mts       # zotero_db_stats over MCP stdio against a live Zotero (rebuilds dist/ first)
 ```
 

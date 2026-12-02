@@ -21,13 +21,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const session = vi.hoisted(() => ({ codes: [] as string[] }));
+const session = vi.hoisted(() => ({ codes: [] as string[], reply: "{}" as unknown }));
 
 vi.mock("../src/rdp/session.js", () => ({
   getRdpClient: async () => ({
     async evaluateJS(code: string) {
       session.codes.push(code);
-      return { from: "stub", result: "{}" };
+      return { from: "stub", result: session.reply };
     },
     async gripToValueAsync(grip: unknown) {
       return grip;
@@ -50,6 +50,7 @@ const INJECT = "globalThis.__injected = true";
 
 beforeEach(() => {
   session.codes = [];
+  session.reply = "{}";
   delete g.__injected;
 });
 
@@ -157,6 +158,14 @@ describe("zotero_get_pref reads exactly the key it was given", () => {
   it("for extensions.zotero.*", async () => {
     await handleGetPref({ key: 'extensions.zotero.a"b\\c' });
     expect(runAgainstStubs(session.codes[0])).toEqual([["Zotero.Prefs.get", 'a"b\\c']]);
+  });
+
+  // Not about arguments: a missing preference reads as null, which RDP sends
+  // as the grip {type: "null"}, and the tool printed that object.
+  it("prints null for a preference that does not exist", async () => {
+    session.reply = { type: "null" };
+    const [content] = await handleGetPref({ key: "extensions.test.missing" });
+    expect(content.text).toBe("extensions.test.missing = null");
   });
 });
 

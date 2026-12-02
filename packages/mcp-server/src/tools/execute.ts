@@ -275,8 +275,10 @@ export async function handleGetPref(
     throw new Error(`Failed to get preference: ${response.exceptionMessage}`);
   }
 
-  // Use async method to handle longString grips
-  const value = await client.gripToValueAsync(response.result);
+  // Use async method to handle longString grips. A preference that does not
+  // exist reads as null, which arrives as the grip {type: "null"} and was
+  // printed as that object.
+  const value = nullishGripToValue(await client.gripToValueAsync(response.result));
 
   return [
     {

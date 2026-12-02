@@ -19,6 +19,7 @@
  */
 import type { Tool, TextContent } from "@modelcontextprotocol/sdk/types.js";
 import type { EvaluateJSResponse, GripValue } from "../rdp/index.js";
+import { getRdpClient } from "../rdp/session.js";
 
 export const pingTool: Tool = {
   name: "zotero_ping",
@@ -54,7 +55,8 @@ export const PING_PROBE =
   "    version: Zotero.version," +
   "    appName: Zotero.appName," +
   "    platformVersion: Zotero.platformMajorVersion," +
-  "    dataDir: Zotero.DataDirectory.dir" +
+  "    dataDir: Zotero.DataDirectory.dir," +
+  "    profileDir: (typeof PathUtils !== 'undefined' && PathUtils.profileDir) || null" +
   "  });" +
   "})()";
 
@@ -64,6 +66,12 @@ interface PingInfo {
   appName?: string;
   platformVersion?: string | number;
   dataDir?: string;
+  /**
+   * The profile directory. Two profiles can share nothing but the bridge
+   * port (only one runs at a time), so this line, with the data directory,
+   * is what tells a development profile from the user's real one.
+   */
+  profileDir?: string | null;
 }
 
 /** A null/undefined result, raw or as an RDP grip - defensively "unreachable". */
@@ -137,6 +145,7 @@ export async function pingWithClient(
         `✓ Connected to ${info.appName} ${info.version}\n` +
         `  Platform: Firefox ${info.platformVersion}\n` +
         `  Data directory: ${info.dataDir}\n` +
+        (info.profileDir ? `  Profile: ${info.profileDir}\n` : "") +
         `  RDP port: ${port}\n\n` +
         `Ready to help with Zotero plugin development!`,
     },
@@ -162,13 +171,10 @@ export function pingFailureText(message: string, port: number): TextContent[] {
 }
 
 /**
- * Handle the ping tool. `getRdpClient` is imported lazily so that this module
- * can be loaded by tests without starting the MCP server (index.ts runs
- * main() on import).
+ * Handle the ping tool.
  */
 export async function handlePing(port: number): Promise<TextContent[]> {
   try {
-    const { getRdpClient } = await import("../index.js");
     const client = await getRdpClient();
     return await pingWithClient(client, port);
   } catch (error) {

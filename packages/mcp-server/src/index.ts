@@ -25,8 +25,7 @@ import {
   type TextContent,
   type ImageContent,
 } from "@modelcontextprotocol/sdk/types.js";
-import { createClient, RDPClient } from "./rdp/index.js";
-import { loadConfig, type Config } from "./utils/config.js";
+import { getConfig, disconnectRdpClient } from "./rdp/session.js";
 import { portContext, portPolicy, resolvePort, withPortArgument, type PortPolicy } from "./utils/targets.js";
 
 // Tool handlers - imported from tools directory
@@ -122,40 +121,13 @@ const server = new Server(
   }
 );
 
-// Shared state: one RDP client per Zotero instance (bridge port).
-const rdpClients = new Map<number, RDPClient>();
-let config: Config;
+// Which Zotero instances a call may name with its `port` argument; set in main().
 let policy: PortPolicy;
 
-/**
- * Get or create the RDP client for the Zotero instance of the call in
- * progress: the call's `port` argument (see utils/targets.ts), else
- * ZOTERO_RDP_PORT.
- */
-export async function getRdpClient(): Promise<RDPClient> {
-  const port = portContext.getStore() ?? config.rdp.port;
-  let client = rdpClients.get(port);
-  if (!client) {
-    client = createClient({
-      host: config.rdp.host,
-      port,
-    });
-    rdpClients.set(port, client);
-  }
-
-  if (!client.isConnected()) {
-    await client.connect();
-  }
-
-  return client;
-}
-
-/**
- * Get the current configuration
- */
-export function getConfig(): Config {
-  return config;
-}
+// The RDP session (client + configuration) lives in rdp/session.ts, which
+// tool modules can import without starting this server (#33). Re-exported
+// so existing imports of these two names from here keep working.
+export { getRdpClient, getConfig } from "./rdp/session.js";
 
 // Ping tool definition
 // Collect all tools
@@ -350,7 +322,7 @@ async function callTool(
 // Main entry point
 async function main() {
   // Load configuration
-  config = loadConfig();
+  const config = getConfig();
 
   policy = portPolicy(process.env.ZOTERO_RDP_PORTS, config.rdp.port);
 
@@ -373,12 +345,12 @@ async function main() {
 
 // Handle shutdown
 process.on("SIGINT", () => {
-  for (const client of rdpClients.values()) client.disconnect();
+  disconnectRdpClient();
   process.exit(0);
 });
 
 process.on("SIGTERM", () => {
-  for (const client of rdpClients.values()) client.disconnect();
+  disconnectRdpClient();
   process.exit(0);
 });
 

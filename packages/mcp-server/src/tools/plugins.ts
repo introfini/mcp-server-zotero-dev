@@ -5,8 +5,50 @@
  */
 
 import type { Tool, TextContent } from "@modelcontextprotocol/sdk/types.js";
-import { getRdpClient } from "../index.js";
+import { getRdpClient } from "../rdp/session.js";
 import { existsSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { installWithClient } from "./plugin-install.js";
+
+/**
+ * Evaluated in Zotero: the address an add-on runs from, or null. An XPI gives
+ * jar:file:///...xpi!/ and a folder (a proxy file, or an unpacked temporary
+ * install) gives file:///.../. AddonManager's wrappers have no installPath.
+ */
+const ORIGIN_OF = `(addon) => {
+          try {
+            return addon.getResourceURI("").spec;
+          } catch (e) {
+            return null;
+          }
+        }`;
+
+/** The "Loaded from" text for an address given by ORIGIN_OF. */
+function describeOrigin(uri: string): string {
+  const xpi = /^jar:(file:.*)!\/$/.exec(uri);
+  const fileUrl = xpi ? xpi[1] : uri;
+  if (!fileUrl.startsWith("file:")) return uri;
+  try {
+    return `${xpi ? "XPI" : "folder"} ${fileURLToPath(fileUrl)}`;
+  } catch {
+    // Not a path on this system (Zotero running on another one).
+    return uri;
+  }
+}
+
+/**
+ * Cut a description to about `max` characters, at the last space when there is
+ * one near the limit (Chinese and Japanese text has none).
+ */
+function shorten(text: string, max = 100): string {
+  const chars = Array.from(text);
+  if (chars.length <= max) return text;
+  // One character more than the limit, to keep a word that ends right at it.
+  const head = chars.slice(0, max + 1).join("");
+  const atWord = head.replace(/\s+\S{0,20}$/u, "");
+  const kept = atWord === head ? chars.slice(0, max).join("") : atWord;
+  return kept.replace(/[\s.,;:]+$/, "") + "...";
+}
 
 // Tool definitions
 export const pluginReloadTool: Tool = {
@@ -14,7 +56,8 @@ export const pluginReloadTool: Tool = {
   description:
     "Reload a Zotero plugin. " +
     "If a plugin ID is provided, reloads that specific plugin. " +
-    "Otherwise attempts to reload based on the current project.",
+    "Otherwise reloads the one plugin loaded from a folder or temporarily installed, " +
+    "and lists them if there are several.",
   inputSchema: {
     type: "object",
     properties: {
@@ -31,7 +74,8 @@ export const pluginReloadTool: Tool = {
 export const pluginListTool: Tool = {
   name: "zotero_plugin_list",
   description:
-    "List all installed Zotero plugins/add-ons with their IDs, names, versions, and status.",
+    "List all installed Zotero plugins/add-ons with their IDs, names, versions, status, " +
+    "and the XPI or folder each was loaded from.",
   inputSchema: {
     type: "object",
     properties: {},
@@ -42,13 +86,21 @@ export const pluginInstallTool: Tool = {
   name: "zotero_plugin_install",
   description:
     "Install a Zotero plugin from a local XPI file. " +
-    "The plugin will be installed and Zotero may need to be restarted.",
+    "The plugin will be installed and Zotero may need to be restarted. " +
+    "The result names the profile it went into.",
   inputSchema: {
     type: "object",
     properties: {
       path: {
         type: "string",
         description: "Path to the XPI file to install",
+      },
+      profile: {
+        type: "string",
+        description:
+          "Install only if the running Zotero's profile directory contains this text " +
+          "(e.g. the profile's name); refuse otherwise. Use it whenever several Zotero " +
+          "instances or profiles exist: the bridge answers for whichever one is running.",
       },
     },
     required: ["path"],
@@ -91,11 +143,10 @@ export async function handlePluginReload(
         }
 
         // No specific plugin - try to find dev plugins
+        const originOf = ${ORIGIN_OF};
         const addons = await AddonManager.getAllAddons();
         const devAddons = addons.filter(a =>
-          a.temporarilyInstalled ||
-          a.installPath?.includes('build') ||
-          a.installPath?.includes('dist')
+          a.temporarilyInstalled || originOf(a)?.startsWith("file:")
         );
 
         if (devAddons.length === 0) {
@@ -175,6 +226,7 @@ export async function handlePluginList(): Promise<TextContent[]> {
           "resource://gre/modules/AddonManager.sys.mjs"
         );
 
+        const originOf = ${ORIGIN_OF};
         const addons = await AddonManager.getAllAddons();
 
         const result = addons.map(addon => ({
@@ -184,8 +236,8 @@ export async function handlePluginList(): Promise<TextContent[]> {
           type: addon.type,
           enabled: addon.isActive,
           temporarilyInstalled: addon.temporarilyInstalled,
-          installPath: addon.installPath || null,
-          description: addon.description?.slice(0, 100) || null
+          origin: originOf(addon),
+          description: addon.description || null
         }));
         return JSON.stringify(result);
       } catch (error) {
@@ -219,8 +271,8 @@ export async function handlePluginList(): Promise<TextContent[]> {
     type: string;
     enabled: boolean;
     temporarilyInstalled: boolean;
-    installPath?: string;
-    description?: string;
+    origin: string | null;
+    description: string | null;
   }>;
 
   if (!plugins || plugins.length === 0) {
@@ -232,17 +284,17 @@ export async function handlePluginList(): Promise<TextContent[]> {
   for (const plugin of plugins) {
     const status = [];
     if (!plugin.enabled) status.push("disabled");
-    if (plugin.temporarilyInstalled) status.push("dev");
+    if (plugin.temporarilyInstalled || plugin.origin?.startsWith("file:")) status.push("dev");
 
     const statusStr = status.length ? ` [${status.join(", ")}]` : "";
 
     lines.push(`• ${plugin.name} v${plugin.version}${statusStr}`);
     lines.push(`  ID: ${plugin.id}`);
     if (plugin.description) {
-      lines.push(`  ${plugin.description}`);
+      lines.push(`  ${shorten(plugin.description)}`);
     }
-    if (plugin.installPath) {
-      lines.push(`  Path: ${plugin.installPath}`);
+    if (plugin.origin) {
+      lines.push(`  Loaded from: ${describeOrigin(plugin.origin)}`);
     }
     lines.push("");
   }
@@ -253,9 +305,9 @@ export async function handlePluginList(): Promise<TextContent[]> {
 export async function handlePluginInstall(
   args: Record<string, unknown>
 ): Promise<TextContent[]> {
-  const xpiPath = args.path as string;
+  const xpiPath = args.path;
 
-  if (!xpiPath) {
+  if (typeof xpiPath !== "string" || !xpiPath) {
     throw new Error("Missing required parameter: path");
   }
 
@@ -267,94 +319,16 @@ export async function handlePluginInstall(
     throw new Error("File must have .xpi extension");
   }
 
+  const profileGuard = typeof args.profile === "string" && args.profile.trim() ? args.profile.trim() : undefined;
+
   const client = await getRdpClient();
 
-  // We need to pass the file path to Zotero
-  // Zotero can install from file:// URLs
-  const fileUrl = `file://${xpiPath.replace(/\\/g, "/")}`;
+  // Zotero installs from a file:// URL. pathToFileURL percent-encodes the
+  // path, which "file://" + path did not: a "#" started a fragment and a "%"
+  // followed by two hex digits was decoded, so Zotero looked for another file.
+  // It also resolves a relative path and writes a Windows drive path as
+  // file:///C:/...
+  const fileUrl = pathToFileURL(xpiPath).href;
 
-  // Return as JSON string to avoid RDP preview limitations with nested objects
-  const code = `
-    (async () => {
-      try {
-        const { AddonManager } = ChromeUtils.importESModule(
-          "resource://gre/modules/AddonManager.sys.mjs"
-        );
-
-        const xpiUrl = ${JSON.stringify(fileUrl)};
-
-        // Create install
-        const install = await AddonManager.getInstallForURL(xpiUrl, {
-          telemetryInfo: { source: "mcp-server" }
-        });
-
-        if (!install) {
-          return JSON.stringify({ error: "Failed to create install object" });
-        }
-
-        // Install the addon
-        await install.install();
-
-        const addon = install.addon;
-        if (!addon) {
-          return JSON.stringify({ error: "Installation completed but addon not found" });
-        }
-
-        return JSON.stringify({
-          success: true,
-          plugin: {
-            id: addon.id,
-            name: addon.name,
-            version: addon.version,
-            requiresRestart: addon.pendingOperations > 0
-          }
-        });
-      } catch (error) {
-        return JSON.stringify({ error: error.message || String(error) });
-      }
-    })()
-  `;
-
-  const response = await client.evaluateJS(code);
-
-  if (response.exception) {
-    throw new Error(`Plugin installation failed: ${response.exceptionMessage}`);
-  }
-
-  // Use async method to handle longString grips
-  const jsonString = await client.gripToValueAsync(response.result);
-  if (jsonString === undefined || jsonString === null) {
-    throw new Error("Plugin installation failed: received undefined result from Zotero");
-  }
-
-  const result = JSON.parse(String(jsonString)) as {
-    success?: boolean;
-    plugin?: {
-      id: string;
-      name: string;
-      version: string;
-      requiresRestart: boolean;
-    };
-    error?: string;
-  };
-
-  if (result.error) {
-    throw new Error(result.error);
-  }
-
-  const restartNote = result.plugin?.requiresRestart
-    ? "\n\n⚠️ Zotero may need to be restarted for the plugin to take effect."
-    : "";
-
-  return [
-    {
-      type: "text",
-      text:
-        `✓ Plugin installed successfully\n\n` +
-        `Name: ${result.plugin?.name}\n` +
-        `ID: ${result.plugin?.id}\n` +
-        `Version: ${result.plugin?.version}` +
-        restartNote,
-    },
-  ];
+  return installWithClient(client, fileUrl, profileGuard);
 }

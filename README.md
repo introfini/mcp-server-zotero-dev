@@ -202,9 +202,9 @@ That's it! No special launch flags, no configuration. 🎉
 
 | Tool | Description |
 |------|-------------|
-| `zotero_plugin_reload` | Hot reload your dev plugin |
+| `zotero_plugin_reload` | Hot reload a plugin by ID, or without one the plugin loaded from a folder or temporarily installed |
 | `zotero_plugin_install` | Install plugin from XPI path and name the profile it went into. Optional `profile` guard: installs only if the running profile's path contains that text. |
-| `zotero_plugin_list` | List installed plugins with version/status |
+| `zotero_plugin_list` | List installed plugins with version, status and the XPI or folder each was loaded from |
 
 </details>
 

@@ -2,6 +2,13 @@
 
 All notable changes to MCP Server Zotero Dev will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **`zotero_plugin_list` never said where a plugin was loaded from.** It read `installPath`, which Zotero's add-on objects do not have, so a development build running from a folder looked the same as the released XPI with the same version. Each plugin now has a `Loaded from` line with the path of its XPI or folder, and one that runs from a folder is marked `[dev]`.
+- **`zotero_plugin_reload` without an ID did not find a plugin loaded from a folder.** It looked for `build` or `dist` in the same missing field, so only temporarily installed plugins were found. It now picks the plugin that runs from a folder or is temporarily installed, wherever the folder is.
+- **`zotero_plugin_list` cut long descriptions in the middle of a word.** They now end at a word, with an ellipsis.
+
 ## [Plugin 1.0.8] - 2026-12-24
 
 ### Changed

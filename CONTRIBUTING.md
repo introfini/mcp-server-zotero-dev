@@ -49,6 +49,7 @@ Tests live in `packages/mcp-server/tests/`, flat, one file per tool or per part 
 packages/mcp-server/tests/
 ├── ping.test.mts           # zotero_ping: reply shapes from a fake client, plus a live round trip
 ├── plugin-install.test.mts # zotero_plugin_install: the result names the profile, the profile guard refuses; a live refusal installs nothing
+├── plugin-origin.test.mts  # zotero_plugin_list: the XPI or folder a plugin runs from, long descriptions; zotero_plugin_reload without an ID; stub session plus a live listing
 ├── concurrency.test.mts    # RDP client: parallel calls against a live Zotero, handshake against a scripted server
 ├── rdp-client.test.mts     # RDP client: late replies, the fallback, overlapping reconnects and replaced sockets, against a scripted server
 ├── rdp-live.test.mts       # RDP client: a timed-out evaluation runs once and the next calls get their own results, against a live Zotero

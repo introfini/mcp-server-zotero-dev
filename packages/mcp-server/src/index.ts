@@ -97,6 +97,14 @@ import {
   handleDbSchema,
   handleDbStats,
 } from "./tools/database.js";
+import {
+  instanceSetupTool,
+  instanceListTool,
+  handleInstanceSetup,
+  handleInstanceList,
+  type InstanceToolContext,
+} from "./tools/instance.js";
+import { currentHostEnv } from "./utils/instance.js";
 import { allPrompts, getPromptHandler } from "./prompts/index.js";
 
 // Read the version from package.json so the MCP handshake (serverInfo.version)
@@ -129,6 +137,18 @@ let policy: PortPolicy;
 // so existing imports of these two names from here keep working.
 export { getRdpClient, getConfig } from "./rdp/session.js";
 
+/** What zotero_instance_setup / zotero_instance_list need from this server. */
+function instanceContext(): InstanceToolContext {
+  const config = getConfig();
+  return {
+    host: currentHostEnv(),
+    configuredPort: config.rdp.port,
+    allowedPorts: policy.allowed,
+    profilePath: config.zotero.profilePath,
+    serverVersion,
+  };
+}
+
 // Ping tool definition
 // Collect all tools
 const allTools: Tool[] = [
@@ -160,6 +180,8 @@ const allTools: Tool[] = [
   dbQueryTool,
   dbSchemaTool,
   dbStatsTool,
+  instanceSetupTool,
+  instanceListTool,
 ];
 
 /** Tools that never talk to Zotero: no `port` argument. */
@@ -168,6 +190,8 @@ const LOCAL_TOOLS = new Set([
   "zotero_scaffold_serve",
   "zotero_scaffold_lint",
   "zotero_scaffold_typecheck",
+  "zotero_instance_setup",
+  "zotero_instance_list",
 ]);
 
 // Register tool listing handler
@@ -310,6 +334,14 @@ async function callTool(
       break;
     case "zotero_db_stats":
       content = await handleDbStats();
+      break;
+
+    // Instance tools (no RDP: they write or read profile directories)
+    case "zotero_instance_setup":
+      content = await handleInstanceSetup(args as Record<string, unknown>, instanceContext());
+      break;
+    case "zotero_instance_list":
+      content = await handleInstanceList(args as Record<string, unknown>, instanceContext());
       break;
 
     default:

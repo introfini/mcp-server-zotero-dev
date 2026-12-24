@@ -2,6 +2,11 @@
 
 All notable changes to MCP Server Zotero Dev will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **`zotero_instance_setup` and `zotero_instance_list`: a second Zotero in one step** ([#29](https://github.com/introfini/mcp-server-zotero-dev/issues/29), [#47](https://github.com/introfini/mcp-server-zotero-dev/pull/47), thanks to @mjthoraval). Setup creates a profile and an empty data directory with their own bridge and HTTP ports, installs the bridge so that it starts enabled, and returns the launch command and how to reach the instance: the `port` argument of 1.3.0, or a server entry of its own. It refuses ports that are taken or configured elsewhere and directories it did not create, and it never touches an existing profile. Sync and automatic updates are off in the new profile, so an instance made to test one Zotero version stays on it. List shows the installations, instances and profiles that exist, with their ports. Neither starts Zotero.
+
 ## [1.3.0] - 2026-12-24
 
 ### Added

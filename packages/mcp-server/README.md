@@ -122,6 +122,13 @@ npm install -g @introfini/mcp-server-zotero-dev
 | `zotero_db_schema` | Get database schema information |
 | `zotero_db_stats` | Get database statistics |
 
+### Instances
+
+| Tool | Description |
+|------|-------------|
+| `zotero_instance_setup` | Create a separate Zotero to test against: its own profile, empty data directory, ports and bridge |
+| `zotero_instance_list` | List Zotero installations, instances and profiles with their ports |
+
 ## Prompts (5)
 
 | Prompt | Description |

@@ -177,18 +177,33 @@ export class RDPClient extends EventEmitter {
   }
 
   private waitForAttempt(attempt: Promise<void>, timeoutMs?: number): Promise<void> {
-    if (timeoutMs === undefined || !Number.isFinite(timeoutMs)) {
-      return attempt;
-    }
-    return withTimeout(
+    return this.waitAtMost(
       attempt,
       timeoutMs,
-      () =>
-        new Error(
-          `Timed out waiting to connect to Zotero RDP at ${this.options.host}:${this.options.port} ` +
-            `within ${timeoutMs / 1000} s.`
-        )
+      (seconds) =>
+        `Timed out waiting to connect to Zotero RDP at ${this.options.host}:${this.options.port} ` +
+        `within ${seconds} s.`
     );
+  }
+
+  /** Wait for work other calls may share. A caller that runs out of time leaves; the work goes on. */
+  private waitAtMost<T>(work: Promise<T>, timeoutMs: number | undefined, message: (seconds: number) => string): Promise<T> {
+    if (timeoutMs === undefined || !Number.isFinite(timeoutMs)) {
+      return work;
+    }
+    return withTimeout(work, timeoutMs, () => new Error(message(timeoutMs / 1000)));
+  }
+
+  /**
+   * Check the connection and replace it if it is dead; resolves to whether it
+   * was alive. The check runs on the client's own timeout, never on a
+   * caller's: a failed check drops the connection and every evaluation in
+   * flight on it, and a caller in a hurry is no evidence that it is dead.
+   */
+  private async checkHealthOrReconnect(): Promise<boolean> {
+    if (await this.checkHealth()) return true;
+    await this.reconnect();
+    return false;
   }
 
   /**
@@ -416,13 +431,13 @@ export class RDPClient extends EventEmitter {
    * Lightweight health check - verifies the connection is alive
    * Uses getRoot() which is a simple, always-available operation
    */
-  async checkHealth(timeoutMs?: number): Promise<boolean> {
+  async checkHealth(): Promise<boolean> {
     if (!this.isConnected()) {
       return false;
     }
 
     try {
-      await this.getRoot(timeoutMs);
+      await this.getRoot();
       this.lastSuccessfulOperation = Date.now();
       this.consecutiveFailures = 0;
       return true;
@@ -641,14 +656,11 @@ export class RDPClient extends EventEmitter {
   /**
    * Get root actor info
    */
-  async getRoot(timeoutMs?: number): Promise<void> {
-    const response = await this.sendMessage<RDPResponse>(
-      {
-        to: "root",
-        type: "getRoot",
-      },
-      timeoutMs
-    );
+  async getRoot(): Promise<void> {
+    const response = await this.sendMessage<RDPResponse>({
+      to: "root",
+      type: "getRoot",
+    });
 
     if ("applicationType" in response) {
       this.state.root = {
@@ -764,9 +776,14 @@ export class RDPClient extends EventEmitter {
     // Proactive health check if it's been a while since last success
     // This catches stale connections before they cause errors
     if (this.shouldCheckHealth() && retryCount === 0) {
-      const healthy = await this.checkHealth(opts.timeoutMs);
+      const healthy = await this.waitAtMost(
+        this.checkHealthOrReconnect(),
+        opts.timeoutMs,
+        (seconds) =>
+          `Zotero did not answer within ${seconds} s, so the code was not sent. Zotero is busy ` +
+          "or its connection is stuck; try again, or allow more time."
+      );
       if (!healthy) {
-        await this.reconnect(opts.timeoutMs);
         return this.evaluateJS(code, opts, retryCount + 1);
       }
     }

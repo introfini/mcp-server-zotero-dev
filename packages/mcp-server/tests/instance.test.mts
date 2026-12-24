@@ -124,6 +124,12 @@ describe("user.js", () => {
     expect(readPrefValue(text, "extensions.zoteroOpenOfficeIntegration.skipInstallation")).toBe(true);
   });
 
+  // Left on, Zotero installs its next version over the one under test: an
+  // 8.0.5 started in such a profile was 10.0.11 after a restart.
+  it("keeps Zotero from updating itself", () => {
+    expect(text).toContain('user_pref("app.update.auto", false);');
+  });
+
   it("writes the port as a number, never as a string or boolean", () => {
     // A Boolean port makes the bridge open a pipe instead of a TCP port (README).
     expect(text).toContain('user_pref("extensions.mcp-rdp.port", 6101);');
@@ -423,5 +429,29 @@ describe("setupInstance (temp directory, sandboxed host)", () => {
       .map((c) => c.text)
       .join("\n");
     expect(list).toMatch(/• beta: bridge port 6191 \(not answering\), HTTP port 23210/);
+    expect(list).toContain("This server drives bridge port 6100 (ZOTERO_RDP_PORT).");
+  });
+
+  // The `port` argument (ZOTERO_RDP_PORTS, utils/targets.ts).
+  it("says how to reach the instance from this server", async () => {
+    const r = await setupInstance(args(), ctx);
+    const text = (ports?: { configuredPort: number; allowedPorts: number[] }) => formatSetup(r, ports).map((c) => c.text).join("\n");
+
+    // Off, or on without this port: which value to set.
+    expect(text({ configuredPort: 6100, allowedPorts: [] })).toContain("set ZOTERO_RDP_PORTS=6100,6191 in its env");
+    expect(text({ configuredPort: 6100, allowedPorts: [6100, 6102] })).toContain("set ZOTERO_RDP_PORTS=6100,6102,6191 in its env");
+
+    // Already listed: usable as it is.
+    const listed = text({ configuredPort: 6100, allowedPorts: [6100, 6191] });
+    expect(listed).toContain("pass port: 6191 to any tool");
+    expect(listed).not.toContain("set ZOTERO_RDP_PORTS=");
+    expect(listed).toContain("call zotero_ping with port: 6191");
+  });
+
+  it("lists the ports this server may use", async () => {
+    const list = (await handleInstanceList({ parentDir }, { host, configuredPort: 6101, allowedPorts: [6101, 6102], serverVersion: "1.1.5" }))
+      .map((c) => c.text)
+      .join("\n");
+    expect(list).toContain("This server drives bridge port 6101 (ZOTERO_RDP_PORT), and 6102 with the port argument (ZOTERO_RDP_PORTS).");
   });
 });

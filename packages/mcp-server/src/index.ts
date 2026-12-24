@@ -143,6 +143,7 @@ function instanceContext(): InstanceToolContext {
   return {
     host: currentHostEnv(),
     configuredPort: config.rdp.port,
+    allowedPorts: policy.allowed,
     profilePath: config.zotero.profilePath,
     serverVersion,
   };

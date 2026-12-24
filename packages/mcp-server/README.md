@@ -139,6 +139,7 @@ Environment variables (all optional):
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `ZOTERO_RDP_PORT` | `6100` | RDP port to connect to |
+| `ZOTERO_RDP_PORTS` | off | Ports of several Zotero instances, separated by commas (`6100,6101`). Every tool that talks to Zotero then takes an optional `port`; without it a call goes to `ZOTERO_RDP_PORT` |
 | `ZOTERO_RDP_HOST` | `localhost` | RDP host address |
 | `ZOTERO_DATA_DIR` | auto-detected | Zotero data directory path |
 | `ZOTERO_PROFILE_PATH` | auto-detected | Zotero profile path |

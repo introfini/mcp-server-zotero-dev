@@ -4,6 +4,9 @@ All notable changes to MCP Server Zotero Dev will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **One server can reach several Zotero instances** ([#40](https://github.com/introfini/mcp-server-zotero-dev/pull/40), thanks to @mjthoraval). With `ZOTERO_RDP_PORTS=6100,6101`, every tool that talks to Zotero takes an optional `port`, limited to the listed ports and `ZOTERO_RDP_PORT`, which stays the default. Parallel calls to different instances do not cross. With the variable unset nothing changes, except that a call naming another port is refused instead of having its `port` ignored.
+
 ### Fixed
 - **`zotero_plugin_list` never said where a plugin was loaded from.** It read `installPath`, which Zotero's add-on objects do not have, so a development build running from a folder looked the same as the released XPI with the same version. Each plugin now has a `Loaded from` line with the path of its XPI or folder, and one that runs from a folder is marked `[dev]`.
 - **`zotero_plugin_reload` without an ID did not find a plugin loaded from a folder.** It looked for `build` or `dist` in the same missing field, so only temporarily installed plugins were found. It now picks the plugin that runs from a folder or is temporarily installed, wherever the folder is.

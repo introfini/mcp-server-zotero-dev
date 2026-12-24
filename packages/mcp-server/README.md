@@ -122,6 +122,13 @@ npm install -g @introfini/mcp-server-zotero-dev
 | `zotero_db_schema` | Get database schema information |
 | `zotero_db_stats` | Get database statistics |
 
+### Instances
+
+| Tool | Description |
+|------|-------------|
+| `zotero_instance_setup` | Create a separate Zotero to test against: its own profile, empty data directory, ports and bridge |
+| `zotero_instance_list` | List Zotero installations, instances and profiles with their ports |
+
 ## Prompts (5)
 
 | Prompt | Description |
@@ -139,6 +146,7 @@ Environment variables (all optional):
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `ZOTERO_RDP_PORT` | `6100` | RDP port to connect to |
+| `ZOTERO_RDP_PORTS` | off | Ports of several Zotero instances, separated by commas (`6100,6101`). Every tool that talks to Zotero then takes an optional `port`; without it a call goes to `ZOTERO_RDP_PORT` |
 | `ZOTERO_RDP_HOST` | `localhost` | RDP host address |
 | `ZOTERO_DATA_DIR` | auto-detected | Zotero data directory path |
 | `ZOTERO_PROFILE_PATH` | auto-detected | Zotero profile path |

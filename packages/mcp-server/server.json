@@ -7,12 +7,12 @@
     "source": "github",
     "subfolder": "packages/mcp-server"
   },
-  "version": "1.1.5",
+  "version": "1.3.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@introfini/mcp-server-zotero-dev",
-      "version": "1.1.5",
+      "version": "1.3.0",
       "transport": {
         "type": "stdio"
       },
@@ -23,6 +23,13 @@
           "format": "string",
           "isSecret": false,
           "name": "ZOTERO_RDP_PORT"
+        },
+        {
+          "description": "Ports of several Zotero instances, separated by commas (6100,6101); adds a port argument to the tools",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false,
+          "name": "ZOTERO_RDP_PORTS"
         },
         {
           "description": "RDP host for Zotero connection",

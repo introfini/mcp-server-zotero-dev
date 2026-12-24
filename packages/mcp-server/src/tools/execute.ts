@@ -7,6 +7,7 @@
 import type { Tool, TextContent } from "@modelcontextprotocol/sdk/types.js";
 import { getRdpClient } from "../rdp/session.js";
 import { decodeWrappedError, evaluateUserCode, nullishGripToValue } from "./js-wrap.js";
+import { optionalNumber } from "./tool-args.js";
 
 /**
  * Detects if a result contains truncated grip values that lost information.
@@ -239,25 +240,28 @@ export async function handleGetPref(
 
   const client = await getRdpClient();
 
-  // Determine which API to use based on the preference path
+  // Determine which API to use based on the preference path. The key reaches
+  // the evaluated code through JSON.stringify, as a string literal: spliced
+  // between quotes, a key holding a quote or a backslash broke out of it.
   let code: string;
   if (key.startsWith("extensions.zotero.")) {
     // Use Zotero.Prefs for Zotero-specific prefs
     const zoteroKey = key.replace("extensions.zotero.", "");
-    code = `Zotero.Prefs.get("${zoteroKey}")`;
+    code = `Zotero.Prefs.get(${JSON.stringify(zoteroKey)})`;
   } else {
     // Use Services.prefs for general prefs
     code = `
       (() => {
+        const key = ${JSON.stringify(key)};
         const prefs = Services.prefs;
-        const type = prefs.getPrefType("${key}");
+        const type = prefs.getPrefType(key);
         switch (type) {
           case prefs.PREF_STRING:
-            return prefs.getStringPref("${key}");
+            return prefs.getStringPref(key);
           case prefs.PREF_INT:
-            return prefs.getIntPref("${key}");
+            return prefs.getIntPref(key);
           case prefs.PREF_BOOL:
-            return prefs.getBoolPref("${key}");
+            return prefs.getBoolPref(key);
           default:
             return null;
         }
@@ -271,8 +275,10 @@ export async function handleGetPref(
     throw new Error(`Failed to get preference: ${response.exceptionMessage}`);
   }
 
-  // Use async method to handle longString grips
-  const value = await client.gripToValueAsync(response.result);
+  // Use async method to handle longString grips. A preference that does not
+  // exist reads as null, which arrives as the grip {type: "null"} and was
+  // printed as that object.
+  const value = nullishGripToValue(await client.gripToValueAsync(response.result));
 
   return [
     {
@@ -298,25 +304,26 @@ export async function handleSetPref(
 
   const client = await getRdpClient();
 
-  // Escape value for JavaScript
-  const valueStr =
-    typeof value === "string"
-      ? `"${value.replace(/"/g, '\\"')}"`
-      : JSON.stringify(value);
+  // Key and value reach the evaluated code through JSON.stringify, which
+  // yields a valid literal for any JSON value. Escaping only `"` left
+  // backslashes live: "C:\Users\x" was stored as "C:Usersx", "C:\users" did
+  // not parse, and a value ending in \" closed the string early.
+  const keyStr = JSON.stringify(key);
+  const valueStr = JSON.stringify(value);
 
   // Determine which API to use
   let code: string;
   if (key.startsWith("extensions.zotero.")) {
     const zoteroKey = key.replace("extensions.zotero.", "");
-    code = `Zotero.Prefs.set("${zoteroKey}", ${valueStr})`;
+    code = `Zotero.Prefs.set(${JSON.stringify(zoteroKey)}, ${valueStr})`;
   } else {
     // Use Services.prefs for general prefs
     if (typeof value === "string") {
-      code = `Services.prefs.setStringPref("${key}", ${valueStr})`;
+      code = `Services.prefs.setStringPref(${keyStr}, ${valueStr})`;
     } else if (typeof value === "number") {
-      code = `Services.prefs.setIntPref("${key}", ${valueStr})`;
+      code = `Services.prefs.setIntPref(${keyStr}, ${valueStr})`;
     } else if (typeof value === "boolean") {
-      code = `Services.prefs.setBoolPref("${key}", ${valueStr})`;
+      code = `Services.prefs.setBoolPref(${keyStr}, ${valueStr})`;
     } else {
       throw new Error(`Unsupported preference value type: ${typeof value}`);
     }
@@ -373,7 +380,7 @@ export async function handleSearchPrefs(
 ): Promise<TextContent[]> {
   const branch = (args.branch as string) || "extensions.zotero.";
   const pattern = args.pattern as string | undefined;
-  const limit = (args.limit as number) || 50;
+  const limit = optionalNumber(args, "limit") || 50;
 
   const client = await getRdpClient();
 
@@ -601,6 +608,30 @@ export async function handleInspectObject(
           prototypeChain: []
         };
 
+        // The key is the name callers use, so it is the name printed; the source
+        // only supplies the parameters. A function's own name is often missing
+        // (this.clear = function (pref) {}) or different from the key.
+        const signatureOf = (key, source) => {
+          const classHead = source.match(/^class\\b(?:\\s+(?!extends\\b)[\\w$]+)?([^{]*)/);
+          if (classHead) return ('class ' + key + classHead[1]).trimEnd();
+
+          const bareArrow = source.match(/^(?:async\\s+)?([\\w$]+)\\s*=>/);
+          if (bareArrow) return key + '(' + bareArrow[1] + ')';
+
+          // The parameter list ends at the parenthesis that closes the first
+          // one: defaults and destructuring can hold parentheses and braces.
+          const start = source.indexOf('(');
+          let open = 0;
+          for (let i = start; i >= 0 && i < source.length; i++) {
+            if (source[i] === '(') open++;
+            else if (source[i] === ')' && --open === 0) {
+              const params = source.slice(start + 1, i).replace(/\\s+/g, ' ').trim();
+              return key + '(' + params + ')';
+            }
+          }
+          return key + '()';
+        };
+
         // Collect all property names across prototype chain
         const seen = new Set();
         let current = obj;
@@ -631,19 +662,9 @@ export async function handleInspectObject(
               if (valueType === 'function') {
                 if (filter === 'properties') continue;
 
-                // Try to get function signature
                 let signature = key + '()';
                 try {
-                  const fnStr = value.toString();
-                  const match = fnStr.match(/^(?:async\\s+)?(?:function\\s*)?([^{]+)/);
-                  if (match) {
-                    signature = match[1].trim();
-                    // Clean up arrow functions
-                    if (signature.includes('=>')) {
-                      signature = key + signature.substring(signature.indexOf('('));
-                      signature = signature.split('=>')[0].trim();
-                    }
-                  }
+                  signature = signatureOf(key, value.toString());
                 } catch (e) {}
 
                 result.methods.push({

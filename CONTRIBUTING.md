@@ -49,13 +49,19 @@ Tests live in `packages/mcp-server/tests/`, flat, one file per tool or per part 
 packages/mcp-server/tests/
 ├── ping.test.mts           # zotero_ping: reply shapes from a fake client, plus a live round trip
 ├── plugin-install.test.mts # zotero_plugin_install: the result names the profile, the profile guard refuses; a live refusal installs nothing
+├── plugin-origin.test.mts  # zotero_plugin_list: the XPI or folder a plugin runs from, long descriptions; zotero_plugin_reload without an ID; stub session plus a live listing
 ├── concurrency.test.mts    # RDP client: parallel calls against a live Zotero, handshake against a scripted server
 ├── rdp-client.test.mts     # RDP client: late replies, the fallback, overlapping reconnects and replaced sockets, against a scripted server
 ├── rdp-live.test.mts       # RDP client: a timed-out evaluation runs once and the next calls get their own results, against a live Zotero
 ├── fake-rdp.mts            # not a test: the fake RDP server rdp-client.test.mts uses for timeouts and the console actor
 ├── listener-health.test.mts # bridge plugin: the health check leaves a live listener alone while Zotero's main thread is busy; opt-in (ZOTERO_STALL_TEST=1), run it alone, it freezes Zotero for about 16 s
-├── session.test.mts        # importing any module in src/tools does not start the MCP server, plus rdp/session itself; no Zotero needed
+├── session.test.mts        # importing any module in src/tools does not start the MCP server, plus rdp/session itself, one client per port; no Zotero needed
+├── targets.test.mts        # the opt-in `port` argument: ZOTERO_RDP_PORTS, which ports a call may name, the tool schemas; no Zotero needed
+├── instance.test.mts       # zotero_instance_setup and zotero_instance_list: user.js, ports, the bridge XPI, refusals, the returned text; temp directory, no Zotero needed
+├── instance-live.test.mts  # zotero_instance_setup: the created instance starts as a Zotero of its own; opt-in (ZOTERO_INSTANCE_TEST_EXE), it starts a Zotero
 ├── js-wrap.test.mts        # zotero_execute_js: when code is wrapped in an IIFE, the retry, async errors; unit cases plus live ones
+├── inspect-object.test.mts # zotero_inspect_object: a method is listed by its key, with its parameters; the evaluated code runs in Node, no Zotero needed
+├── tool-args.test.mts      # arguments that reach evaluated code: strings as literals, numbers and enums checked first; stub session, no Zotero needed
 └── db-tools.test.mts       # zotero_db_query, zotero_db_schema and zotero_db_stats over MCP stdio against a live Zotero (rebuilds dist/ first)
 ```
 

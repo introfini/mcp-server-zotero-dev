@@ -6,6 +6,7 @@
 
 import type { Tool, TextContent } from "@modelcontextprotocol/sdk/types.js";
 import { getRdpClient } from "../rdp/session.js";
+import { optionalEnum, optionalNumber } from "./tool-args.js";
 
 // Tool definitions
 export const readLogsTool: Tool = {
@@ -83,9 +84,9 @@ export const watchLogsTool: Tool = {
 export async function handleReadLogs(
   args: Record<string, unknown>
 ): Promise<TextContent[]> {
-  const lines = (args.lines as number) || 100;
+  const lines = optionalNumber(args, "lines") || 100;
   const filter = args.filter as string | undefined;
-  const level = (args.level as string) || "all";
+  const level = optionalEnum(args, "level", ["all", "error", "warning", "info"] as const, "all");
 
   const client = await getRdpClient();
 
@@ -177,7 +178,7 @@ export async function handleReadLogs(
               'warning': /\\[warn\\]|warning:/i,
               'info': /\\[info\\]|info:/i
             };
-            return levelMatch['${level}'].test(line);
+            return levelMatch[${JSON.stringify(level)}].test(line);
           });
         `
             : ""
@@ -258,7 +259,7 @@ export async function handleReadLogs(
 export async function handleReadErrors(
   args: Record<string, unknown>
 ): Promise<TextContent[]> {
-  const lines = (args.lines as number) || 20;
+  const lines = optionalNumber(args, "lines") || 20;
 
   const client = await getRdpClient();
 

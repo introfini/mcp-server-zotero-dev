@@ -15,7 +15,7 @@
 
 ---
 
-A **Model Context Protocol (MCP) server** that enables AI assistants like Claude, Cursor, and Windsurf to build, test, and debug [Zotero](https://www.zotero.org) 7, 8, 9, and 10 plugins. Screenshots, DOM state, debug logs, and JavaScript execution give the AI rich context to understand what's happening—and tools to help you fix it.
+A **Model Context Protocol (MCP) server** that enables AI assistants like Claude, Cursor, and Windsurf to build, test, and debug [Zotero](https://www.zotero.org) 7, 8, 9, 10, and 11 plugins. Screenshots, DOM state, debug logs, and JavaScript execution give the AI rich context to understand what's happening—and tools to help you fix it.
 
 ## ✨ Features
 
@@ -36,7 +36,7 @@ A **Model Context Protocol (MCP) server** that enables AI assistants like Claude
 ### Prerequisites
 
 - **Node.js** 20+ and npm
-- **Zotero 7+** — Works on all Zotero 7, 8, 9, and 10 builds (release, beta, dev)
+- **Zotero 7+** — Works on all Zotero 7, 8, 9, 10, and 11 builds (release, beta, dev)
 - For plugin development: [zotero-plugin-scaffold](https://github.com/windingwind/zotero-plugin-scaffold)
 
 ### 1. Install MCP Server
@@ -126,7 +126,7 @@ That's it! No special launch flags, no configuration. 🎉
 
 ---
 
-## 🧰 Available Tools (28 total)
+## 🧰 Available Tools (30 total)
 
 <details>
 <summary><strong>UI Inspection</strong> — Screenshots, DOM, styles</summary>
@@ -160,7 +160,7 @@ That's it! No special launch flags, no configuration. 🎉
 
 | Tool | Description |
 |------|-------------|
-| `zotero_execute_js` | Execute JavaScript in Zotero's privileged context. Auto-wraps code with top-level `return` statements in IIFE. |
+| `zotero_execute_js` | Execute JavaScript in Zotero's privileged context. Auto-wraps code with a top-level `return` or `await` in an IIFE. Optional `timeout` in seconds (default 30, at most 600). |
 | `zotero_inspect_object` | Explore Zotero APIs - list methods and properties of any object (e.g., `Zotero.Items`) |
 | `zotero_open_preferences` | Open Zotero's settings window, optionally to a specific pane (built-in or plugin) |
 | `zotero_search_prefs` | Search/discover preferences by pattern (e.g., find all prefs containing "debug") |
@@ -202,9 +202,9 @@ That's it! No special launch flags, no configuration. 🎉
 
 | Tool | Description |
 |------|-------------|
-| `zotero_plugin_reload` | Hot reload your dev plugin |
-| `zotero_plugin_install` | Install plugin from XPI path |
-| `zotero_plugin_list` | List installed plugins with version/status |
+| `zotero_plugin_reload` | Hot reload a plugin by ID, or without one the plugin loaded from a folder or temporarily installed |
+| `zotero_plugin_install` | Install plugin from XPI path and name the profile it went into. Optional `profile` guard: installs only if the running profile's path contains that text. |
+| `zotero_plugin_list` | List installed plugins with version, status and the XPI or folder each was loaded from |
 
 </details>
 
@@ -218,6 +218,18 @@ That's it! No special launch flags, no configuration. 🎉
 | `zotero_db_stats` | Get database statistics (items, attachments, collections, size) |
 
 > **Note**: Database access is read-only and requires Zotero to be closed, or uses a copy of the database.
+
+</details>
+
+<details>
+<summary><strong>Instances</strong> — A second Zotero to test against</summary>
+
+| Tool | Description |
+|------|-------------|
+| `zotero_instance_setup` | Create a separate instance: new profile, empty data directory, its own bridge and HTTP ports, bridge sideloaded enabled, automatic updates off. Returns the launch command and how to reach it; does not start Zotero |
+| `zotero_instance_list` | List Zotero installations, the instances made by `zotero_instance_setup` and the profile manager's profiles, with their configured ports |
+
+> Neither tool needs a running Zotero. See [Actually running two instances](#actually-running-two-instances).
 
 </details>
 
@@ -273,6 +285,7 @@ That's it! No special launch flags, no configuration. 🎉
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `ZOTERO_RDP_PORT` | Remote debugging port | `6100` |
+| `ZOTERO_RDP_PORTS` | Ports of several Zotero instances, separated by commas; adds a `port` argument to the tools ([details](#driving-both-from-one-server)) | off |
 | `ZOTERO_RDP_HOST` | Debugging host | `127.0.0.1` |
 | `ZOTERO_DATA_DIR` | Path to Zotero data directory | Auto-detect |
 | `ZOTERO_PROFILE_PATH` | Path to Zotero profile | Auto-detect |
@@ -323,7 +336,24 @@ MOZ_NO_REMOTE=1 "/Applications/Zotero.app/Contents/MacOS/zotero" -P <profile-nam
 
 Give that profile its own `extensions.mcp-rdp.port` and the two bridges stay out of each other's way. Verified with 9.0.6 on 6100 and 10.0-beta.22 on 6101 at the same time.
 
+**Or let the server set it up.** `zotero_instance_setup` (name, bridge port, and optionally the Zotero executable and the bridge XPI) does all of the above in one call, without the profile manager: it creates `<parentDir>/<name>/profile` and an empty `<parentDir>/<name>/data` (default parent: `zotero-dev-instances` in your home directory), writes a `user.js` with the instance's own data directory, bridge port and HTTP port (sync off, and automatic updates off, or Zotero would install its next version over the one you are testing), and copies the bridge into the profile with `extensions.autoDisableScopes` set to `0` so that it starts **enabled** (a sideloaded XPI is otherwise left disabled). It refuses port 6100, ports in use or configured in another profile, a bridge older than 1.0.5, and any existing directory it did not create. It does not start Zotero: it returns the launch command, the `ZOTERO_RDP_PORTS` value that lets [this server reach it](#driving-both-from-one-server) with `port`, and a second `mcpServers` entry with `ZOTERO_RDP_PORT`, `ZOTERO_DATA_DIR` and `ZOTERO_PROFILE_PATH` pointing at the new instance, for a session of its own. `zotero_instance_list` shows what already exists.
+
 > **Requires MCP Bridge plugin 1.0.5 or later.** In 1.0.4 and earlier, `extensions.mcp-rdp.port` was read under the wrong preference branch and silently ignored, so the bridge stayed on 6100 no matter what you set. If you configured a custom port against an older build, it is stored as `extensions.zotero.extensions.mcp-rdp.port` — that name still works, but prefer the one above.
+
+### Driving both from one server
+
+By default the server talks to one Zotero, the one on `ZOTERO_RDP_PORT`. List the ports in `ZOTERO_RDP_PORTS` and every tool that talks to Zotero takes an optional `port`:
+
+```json
+"env": {
+  "ZOTERO_RDP_PORT": "6101",
+  "ZOTERO_RDP_PORTS": "6101,6102"
+}
+```
+
+A call without `port` goes to `ZOTERO_RDP_PORT`, and a port that is neither listed nor the default is refused. `zotero_ping` with a `port` shows which profile and data directory answer there.
+
+> **Keep your own library out of test runs.** Point `ZOTERO_RDP_PORT` at a test instance, as above, and leave the port of the Zotero you work in off the list. A call that forgets its `port` then lands in a test instance, and no call can reach your library.
 
 ### Disabling the bridge
 
@@ -434,7 +464,7 @@ mcp-server-zotero-dev/
 
 - **[Architecture & Technical Learnings](ARCHITECTURE.md)** — Deep dive into RDP protocol, actor hierarchy, and common pitfalls
 - **[Zotero Plugin Development](https://www.zotero.org/support/dev/client_coding/plugin_development)** — Official docs
-- **[Zotero 10 for Developers](https://www.zotero.org/support/dev/zotero_10_for_developers)** — Migration guide for the latest major
+- **[Zotero 11 for Developers](https://www.zotero.org/support/dev/zotero_11_for_developers)** and **[Zotero 10 for Developers](https://www.zotero.org/support/dev/zotero_10_for_developers)** — Migration guides for the latest majors
 - **[Zotero 7 for Developers](https://www.zotero.org/support/dev/zotero_7_for_developers)** — Migration guide
 - **[zotero-plugin-scaffold](https://github.com/windingwind/zotero-plugin-scaffold)** — Build tooling
 - **[zotero-plugin-template](https://github.com/windingwind/zotero-plugin-template)** — Starter template

@@ -18,6 +18,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FakeRdp, fakeCode } from "./fake-rdp.mjs";
 
 const TOOLS_DIR = fileURLToPath(new URL("../src/tools/", import.meta.url));
 const TOOL_MODULES = readdirSync(TOOLS_DIR)
@@ -72,5 +73,41 @@ describe("rdp/session", () => {
   it("disconnectRdpClient() is safe before any connection was made", async () => {
     const { disconnectRdpClient } = await import("../src/rdp/session.js");
     expect(() => disconnectRdpClient()).not.toThrow();
+  });
+
+  // Two scripted servers stand in for two Zotero instances. That is
+  // sufficient: what is checked is which port a call's client dials.
+  it("sends each call to the instance its port names, and keeps one client per port", async () => {
+    const saved = process.env.ZOTERO_RDP_PORT;
+    const [main, other] = [new FakeRdp(), new FakeRdp()];
+    process.env.ZOTERO_RDP_PORT = String(await main.start());
+    const otherPort = await other.start();
+    const { getRdpClient, disconnectRdpClient } = await import("../src/rdp/session.js");
+    const { portContext } = await import("../src/utils/targets.js");
+    const evaluated = (fake: FakeRdp) =>
+      fake.requests.filter((r) => r.type === "evaluateJSAsync").map((r) => JSON.parse(String(r.text)).value);
+    const evaluate = async (value: string, delay: number) => (await getRdpClient()).evaluateJS(fakeCode(value, delay));
+    try {
+      // In flight at once, the slow one first; then each instance again.
+      await Promise.all([
+        portContext.run(otherPort, () => evaluate("other 1", 40)),
+        evaluate("main 1", 0),
+      ]);
+      await evaluate("main 2", 0);
+      await portContext.run(otherPort, () => evaluate("other 2", 0));
+
+      expect(evaluated(main)).toEqual(["main 1", "main 2"]);
+      expect(evaluated(other)).toEqual(["other 1", "other 2"]);
+      expect([main.connections, other.connections]).toEqual([1, 1]);
+
+      const clients = [await getRdpClient(), await portContext.run(otherPort, () => getRdpClient())];
+      disconnectRdpClient();
+      expect(clients.map((c) => c.isConnected())).toEqual([false, false]);
+    } finally {
+      disconnectRdpClient();
+      await Promise.all([main.stop(), other.stop()]);
+      if (saved === undefined) delete process.env.ZOTERO_RDP_PORT;
+      else process.env.ZOTERO_RDP_PORT = saved;
+    }
   });
 });

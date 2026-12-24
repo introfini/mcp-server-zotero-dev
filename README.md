@@ -273,6 +273,7 @@ That's it! No special launch flags, no configuration. 🎉
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `ZOTERO_RDP_PORT` | Remote debugging port | `6100` |
+| `ZOTERO_RDP_PORTS` | Ports of several Zotero instances, separated by commas; adds a `port` argument to the tools ([details](#driving-both-from-one-server)) | off |
 | `ZOTERO_RDP_HOST` | Debugging host | `127.0.0.1` |
 | `ZOTERO_DATA_DIR` | Path to Zotero data directory | Auto-detect |
 | `ZOTERO_PROFILE_PATH` | Path to Zotero profile | Auto-detect |
@@ -324,6 +325,21 @@ MOZ_NO_REMOTE=1 "/Applications/Zotero.app/Contents/MacOS/zotero" -P <profile-nam
 Give that profile its own `extensions.mcp-rdp.port` and the two bridges stay out of each other's way. Verified with 9.0.6 on 6100 and 10.0-beta.22 on 6101 at the same time.
 
 > **Requires MCP Bridge plugin 1.0.5 or later.** In 1.0.4 and earlier, `extensions.mcp-rdp.port` was read under the wrong preference branch and silently ignored, so the bridge stayed on 6100 no matter what you set. If you configured a custom port against an older build, it is stored as `extensions.zotero.extensions.mcp-rdp.port` — that name still works, but prefer the one above.
+
+### Driving both from one server
+
+By default the server talks to one Zotero, the one on `ZOTERO_RDP_PORT`. List the ports in `ZOTERO_RDP_PORTS` and every tool that talks to Zotero takes an optional `port`:
+
+```json
+"env": {
+  "ZOTERO_RDP_PORT": "6101",
+  "ZOTERO_RDP_PORTS": "6101,6102"
+}
+```
+
+A call without `port` goes to `ZOTERO_RDP_PORT`, and a port that is neither listed nor the default is refused. `zotero_ping` with a `port` shows which profile and data directory answer there.
+
+> **Keep your own library out of test runs.** Point `ZOTERO_RDP_PORT` at a test instance, as above, and leave the port of the Zotero you work in off the list. A call that forgets its `port` then lands in a test instance, and no call can reach your library.
 
 ### Disabling the bridge
 

@@ -1,6 +1,6 @@
 /**
- * The server's RDP session: one client per process, created and connected on
- * first use, and the configuration it connects with.
+ * The server's RDP session: one client per Zotero instance (bridge port),
+ * created and connected on first use, and the configuration it connects with.
  *
  * This lives here rather than in index.ts because index.ts starts the MCP
  * server when it is imported. Tool modules import getRdpClient() from this
@@ -10,8 +10,9 @@
 
 import { createClient, type RDPClient } from "./client.js";
 import { loadConfig, type Config } from "../utils/config.js";
+import { portContext } from "../utils/targets.js";
 
-let rdpClient: RDPClient | null = null;
+const rdpClients = new Map<number, RDPClient>();
 let config: Config | null = null;
 
 /**
@@ -26,29 +27,34 @@ export function getConfig(): Config {
 }
 
 /**
- * Get or create the RDP client, connecting it if it is not connected.
+ * Get or create the RDP client for the Zotero instance of the call in
+ * progress, connecting it if it is not connected: the call's `port` argument
+ * (see utils/targets.ts), else ZOTERO_RDP_PORT.
  */
 export async function getRdpClient(): Promise<RDPClient> {
-  if (!rdpClient) {
-    const { rdp } = getConfig();
-    rdpClient = createClient({
+  const { rdp } = getConfig();
+  const port = portContext.getStore() ?? rdp.port;
+  let client = rdpClients.get(port);
+  if (!client) {
+    client = createClient({
       host: rdp.host,
-      port: rdp.port,
+      port,
     });
+    rdpClients.set(port, client);
   }
 
-  if (!rdpClient.isConnected()) {
-    await rdpClient.connect();
+  if (!client.isConnected()) {
+    await client.connect();
   }
 
-  return rdpClient;
+  return client;
 }
 
 /**
- * Disconnect the RDP client, if one was created (SIGINT/SIGTERM).
+ * Disconnect every RDP client that was created (SIGINT/SIGTERM).
  */
 export function disconnectRdpClient(): void {
-  if (rdpClient) {
-    rdpClient.disconnect();
+  for (const client of rdpClients.values()) {
+    client.disconnect();
   }
 }

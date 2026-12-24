@@ -2,9 +2,14 @@
 
 All notable changes to MCP Server Zotero Dev will be documented in this file.
 
-## [Unreleased]
+## [1.2.1] - 2026-12-24
 
 ### Fixed
+- **Tool arguments could be altered, or run as code, on their way to Zotero.** The tools build the JavaScript they evaluate in Zotero around their arguments, and some went in unescaped:
+  - `zotero_set_pref` escaped only double quotes, so a backslash in a value stayed live: `C:\Users\me` was stored as `C:Usersme`, `C:\users\me` failed to parse, and a value holding `\"` closed the string early and ran the rest as code. `zotero_get_pref` had the same problem with its key. Both now pass keys and values as string literals.
+  - Numeric arguments (`windowId`, `limit`, `lines`, `depth`, `index`, `scale`) and the `level` of `zotero_read_logs` were used as they came, whatever they held. They are now checked first, and a value of the wrong kind is refused with an error that names the argument. Numbers sent as strings still work.
+  - `zotero_plugin_install` pointed Zotero at the wrong file when the path held a `#` or a `%`.
+- **`zotero_get_pref` printed `{"type":"null"}` for a preference that does not exist.** It now prints `null`.
 - **`zotero_inspect_object` listed methods without their name.** The signature was read off the function's source, so `this.clear = function (pref, global) {}`, the way most of Zotero's API is written, came out as `(pref, global)`, and an aliased function under its internal name. Methods are now listed by the key they are called by. Parameters with defaults or destructuring are no longer cut at the first `{`.
 
 ## [1.2.0] - 2026-12-02

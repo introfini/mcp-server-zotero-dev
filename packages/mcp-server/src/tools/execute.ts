@@ -608,6 +608,30 @@ export async function handleInspectObject(
           prototypeChain: []
         };
 
+        // The key is the name callers use, so it is the name printed; the source
+        // only supplies the parameters. A function's own name is often missing
+        // (this.clear = function (pref) {}) or different from the key.
+        const signatureOf = (key, source) => {
+          const classHead = source.match(/^class\\b(?:\\s+(?!extends\\b)[\\w$]+)?([^{]*)/);
+          if (classHead) return ('class ' + key + classHead[1]).trimEnd();
+
+          const bareArrow = source.match(/^(?:async\\s+)?([\\w$]+)\\s*=>/);
+          if (bareArrow) return key + '(' + bareArrow[1] + ')';
+
+          // The parameter list ends at the parenthesis that closes the first
+          // one: defaults and destructuring can hold parentheses and braces.
+          const start = source.indexOf('(');
+          let open = 0;
+          for (let i = start; i >= 0 && i < source.length; i++) {
+            if (source[i] === '(') open++;
+            else if (source[i] === ')' && --open === 0) {
+              const params = source.slice(start + 1, i).replace(/\\s+/g, ' ').trim();
+              return key + '(' + params + ')';
+            }
+          }
+          return key + '()';
+        };
+
         // Collect all property names across prototype chain
         const seen = new Set();
         let current = obj;
@@ -638,19 +662,9 @@ export async function handleInspectObject(
               if (valueType === 'function') {
                 if (filter === 'properties') continue;
 
-                // Try to get function signature
                 let signature = key + '()';
                 try {
-                  const fnStr = value.toString();
-                  const match = fnStr.match(/^(?:async\\s+)?(?:function\\s*)?([^{]+)/);
-                  if (match) {
-                    signature = match[1].trim();
-                    // Clean up arrow functions
-                    if (signature.includes('=>')) {
-                      signature = key + signature.substring(signature.indexOf('('));
-                      signature = signature.split('=>')[0].trim();
-                    }
-                  }
+                  signature = signatureOf(key, value.toString());
                 } catch (e) {}
 
                 result.methods.push({

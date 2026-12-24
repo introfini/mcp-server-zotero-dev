@@ -2,6 +2,11 @@
 
 All notable changes to MCP Server Zotero Dev will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **`zotero_inspect_object` listed methods without their name.** The signature was read off the function's source, so `this.clear = function (pref, global) {}`, the way most of Zotero's API is written, came out as `(pref, global)`, and an aliased function under its internal name. Methods are now listed by the key they are called by. Parameters with defaults or destructuring are no longer cut at the first `{`.
+
 ## [1.2.0] - 2026-12-02
 
 ### Added

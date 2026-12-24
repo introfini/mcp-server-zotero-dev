@@ -29,6 +29,9 @@ All notable changes to MCP Server Zotero Dev will be documented in this file.
 
 ## [Plugin 1.0.7] - 2026-12-02
 
+### Changed
+- **Works on Zotero 11** (2026-12-24, update feed only, [#27](https://github.com/introfini/mcp-server-zotero-dev/issues/27)). Zotero 11.0 disabled the plugin because its declared maximum was `10.0.*`. `update.json` now declares `11.*`, so Zotero re-enables the installed 1.0.7 at its next daily update check, or right away with "Check for Updates" in the Plugins Manager. There is no new XPI to install. Tested on Zotero 11.0 (Firefox 153) on macOS.
+
 ### Fixed
 - **The health check no longer closes a live listener while Zotero is busy** ([#32](https://github.com/introfini/mcp-server-zotero-dev/issues/32), [#46](https://github.com/introfini/mcp-server-zotero-dev/pull/46), thanks to @mjthoraval). The bridge probes its own port every 10 s and gave the RDP intro packet 1500 ms of wall-clock time. The intro is written on Zotero's main thread, where the probe's timer also runs, so a main thread busy for longer than that made a live listener look dead. The health check then closed it, dropping every connected MCP client, and the reopen's own verification timed out the same way, so the fresh listener was closed too and the port refused connections until the next check. The lifecycle log showed it as `listener FLAPPING` or `listener DOWN ... does not answer (held by another process?)`.
 

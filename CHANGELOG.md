@@ -2,6 +2,63 @@
 
 All notable changes to MCP Server Zotero Dev will be documented in this file.
 
+## [1.3.0] - 2026-12-24
+
+### Added
+- **One server can reach several Zotero instances** ([#40](https://github.com/introfini/mcp-server-zotero-dev/pull/40), thanks to @mjthoraval). With `ZOTERO_RDP_PORTS=6100,6101`, every tool that talks to Zotero takes an optional `port`, limited to the listed ports and `ZOTERO_RDP_PORT`, which stays the default. Parallel calls to different instances do not cross. With the variable unset nothing changes, except that a call naming another port is refused instead of having its `port` ignored.
+
+### Fixed
+- **`zotero_plugin_list` never said where a plugin was loaded from.** It read `installPath`, which Zotero's add-on objects do not have, so a development build running from a folder looked the same as the released XPI with the same version. Each plugin now has a `Loaded from` line with the path of its XPI or folder, and one that runs from a folder is marked `[dev]`.
+- **`zotero_plugin_reload` without an ID did not find a plugin loaded from a folder.** It looked for `build` or `dist` in the same missing field, so only temporarily installed plugins were found. It now picks the plugin that runs from a folder or is temporarily installed, wherever the folder is.
+- **`zotero_plugin_list` cut long descriptions in the middle of a word.** They now end at a word, with an ellipsis.
+- **`zotero_get_styles` and `zotero_screenshot` failed on a selector with double quotes.** The selector went unescaped into the "Element not found" message inside the evaluated code, so `input[name="q"]` failed with a `SyntaxError` whether or not the element existed, and a selector written for it could run code. It is now passed as a string literal, as the other arguments are since 1.2.1.
+- **`zotero_plugin_install` ignored a `profile` guard that was blank or not a string**, and installed into whichever profile was running. It now refuses, before connecting.
+
+## [Plugin 1.0.8] - 2026-12-24
+
+### Changed
+- **The XPI itself declares Zotero 11** ([#27](https://github.com/introfini/mcp-server-zotero-dev/issues/27)). 1.0.7 already runs on Zotero 11, but only because the update feed says so: its own manifest still ends at `10.0.*`. Installed on Zotero 11 while the feed on GitHub cannot be reached (offline, or behind a firewall that blocks it), it stayed disabled. The manifest now declares `11.*`, so the install no longer depends on the feed. The plugin's code is the same as in 1.0.7.
+
+## [1.2.1] - 2026-12-24
+
+### Fixed
+- **Tool arguments could be altered, or run as code, on their way to Zotero.** The tools build the JavaScript they evaluate in Zotero around their arguments, and some went in unescaped:
+  - `zotero_set_pref` escaped only double quotes, so a backslash in a value stayed live: `C:\Users\me` was stored as `C:Usersme`, `C:\users\me` failed to parse, and a value holding `\"` closed the string early and ran the rest as code. `zotero_get_pref` had the same problem with its key. Both now pass keys and values as string literals.
+  - Numeric arguments (`windowId`, `limit`, `lines`, `depth`, `index`, `scale`) and the `level` of `zotero_read_logs` were used as they came, whatever they held. They are now checked first, and a value of the wrong kind is refused with an error that names the argument. Numbers sent as strings still work.
+  - `zotero_plugin_install` pointed Zotero at the wrong file when the path held a `#` or a `%`.
+- **`zotero_get_pref` printed `{"type":"null"}` for a preference that does not exist.** It now prints `null`.
+- **`zotero_inspect_object` listed methods without their name.** The signature was read off the function's source, so `this.clear = function (pref, global) {}`, the way most of Zotero's API is written, came out as `(pref, global)`, and an aliased function under its internal name. Methods are now listed by the key they are called by. Parameters with defaults or destructuring are no longer cut at the first `{`.
+
+## [1.2.0] - 2026-12-02
+
+### Added
+- **`zotero_ping` and `zotero_plugin_install` say which profile is running** ([#39](https://github.com/introfini/mcp-server-zotero-dev/pull/39), thanks to @mjthoraval). With several Zotero profiles on one machine, the bridge port answers for whichever profile is running, and nothing in the tools said which one that was: an install meant for a development profile once went into the real library's profile. `zotero_ping` now prints the profile directory, and `zotero_plugin_install` names the profile it installed into. Its new optional `profile` argument installs only if the running profile's directory contains that text (case-insensitive) and refuses before anything is installed otherwise. Calls without it behave as before.
+- **`zotero_execute_js` takes a `timeout`** in seconds, 30 by default and at most 600 ([#37](https://github.com/introfini/mcp-server-zotero-dev/pull/37), thanks to @mjthoraval), for code that legitimately runs longer than the default.
+
+### Fixed
+- **A timed-out evaluation no longer drops the connection** ([#37](https://github.com/introfini/mcp-server-zotero-dev/pull/37), thanks to @mjthoraval). The socket's inactivity timeout was the request timeout, so code running past it tore the connection down: the next call failed with `Not connected to Zotero` while the code kept running in Zotero, and retrying ran it twice. The connection now stays up, and the timeout error says the code is still running and its result will be discarded.
+- **Replies no longer reach the wrong request after a timeout** ([#35](https://github.com/introfini/mcp-server-zotero-dev/issues/35), [#36](https://github.com/introfini/mcp-server-zotero-dev/pull/36), [#37](https://github.com/introfini/mcp-server-zotero-dev/pull/37), thanks to @mjthoraval). A request that timed out was forgotten, so the reply its actor still owed answered the next request sent to that actor. The timed-out request now stays behind to take that reply and drop it. The root actor's list-change notifications (`tabListChanged`, `processListChanged` and the like) are handled as events instead of being taken as replies, overlapping reconnects share one attempt, and a late event from a replaced socket can no longer close or answer the new connection.
+- **The console actor is kept across calls** ([#37](https://github.com/introfini/mcp-server-zotero-dev/pull/37), thanks to @mjthoraval). Every `frameUpdate` invalidated the cached console actor, so each call could create a new target that lived for the rest of the connection. `Could not find Zotero console actor` is now retried twice before it is reported; nothing has run at that point, so the retry cannot run code twice.
+- **`zotero_execute_js` failed on code whose comments held an apostrophe, and hid async errors** ([#38](https://github.com/introfini/mcp-server-zotero-dev/pull/38), thanks to @mjthoraval). An apostrophe in a `//` comment hid a top-level `return` from the wrapping check, so the code went out unwrapped and failed with `await is only valid in async functions`. The check is now a one-pass scanner over comments, strings, template literals and regular expressions; a top-level `await` with no `return` is wrapped too, and both parse errors are retried wrapped. A rejected promise used to print `Result: undefined`; the error's name, message and stack are reported now.
+
+### Changed
+- **Tool modules load without starting the server** ([#33](https://github.com/introfini/mcp-server-zotero-dev/issues/33), [#43](https://github.com/introfini/mcp-server-zotero-dev/pull/43), thanks to @mjthoraval). `getRdpClient()` lived in `index.ts`, whose `main()` runs on import, so a test could not load a tool module without an MCP server coming up. The session moved to `src/rdp/session.ts`. No change at runtime.
+- **Tests are typechecked and linted** ([#26](https://github.com/introfini/mcp-server-zotero-dev/issues/26), [#42](https://github.com/introfini/mcp-server-zotero-dev/pull/42), thanks to @mjthoraval). `npm run typecheck` also checks `tests/` through `tsconfig.test.json`, and `npm run lint` covers `src` and `tests`.
+
+### Tests
+- **Database tools regression suite** ([#22](https://github.com/introfini/mcp-server-zotero-dev/pull/22), thanks to @hainingpan). `tests/db-tools.test.mts` drives `zotero_db_query`, `zotero_db_schema` and `zotero_db_stats` over MCP stdio against a live Zotero and guards the defects fixed in 1.1.3 and 1.1.5, which a mocked RDP layer cannot reproduce. It replaces `tests/db-stats.test.mts`.
+- `tests/rdp-client.test.mts` and `tests/rdp-live.test.mts` for the RDP fixes above, against a scripted RDP server and a live Zotero; `tests/js-wrap.test.mts`, `tests/plugin-install.test.mts` and `tests/session.test.mts` for the rest.
+
+## [Plugin 1.0.7] - 2026-12-02
+
+### Changed
+- **Works on Zotero 11** (2026-12-24, update feed only, [#27](https://github.com/introfini/mcp-server-zotero-dev/issues/27)). Zotero 11.0 disabled the plugin because its declared maximum was `10.0.*`. `update.json` now declares `11.*`, so Zotero re-enables the installed 1.0.7 at its next daily update check, or right away with "Check for Updates" in the Plugins Manager. There is no new XPI to install. Tested on Zotero 11.0 (Firefox 153) on macOS.
+
+### Fixed
+- **The health check no longer closes a live listener while Zotero is busy** ([#32](https://github.com/introfini/mcp-server-zotero-dev/issues/32), [#46](https://github.com/introfini/mcp-server-zotero-dev/pull/46), thanks to @mjthoraval). The bridge probes its own port every 10 s and gave the RDP intro packet 1500 ms of wall-clock time. The intro is written on Zotero's main thread, where the probe's timer also runs, so a main thread busy for longer than that made a live listener look dead. The health check then closed it, dropping every connected MCP client, and the reopen's own verification timed out the same way, so the fresh listener was closed too and the port refused connections until the next check. The lifecycle log showed it as `listener FLAPPING` or `listener DOWN ... does not answer (held by another process?)`.
+
+  The probe now spends its 1500 ms in 100 ms ticks, each costing the time since the previous one clamped to 50 to 200 ms: a dead listener on a free main thread still fails after about 1.5 s, while a blocked main thread only delays the intro. One check runs at a time, since a probe can now outlast the 10 s interval. `tests/listener-health.test.mts` reproduces the stall against a live Zotero; it is opt-in (`ZOTERO_STALL_TEST=1`) because it freezes Zotero for about 16 s.
+
 ## [1.1.5] - 2026-11-15
 
 ### Fixed

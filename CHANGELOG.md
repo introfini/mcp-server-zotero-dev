@@ -2,7 +2,7 @@
 
 All notable changes to MCP Server Zotero Dev will be documented in this file.
 
-## [Unreleased]
+## [1.3.0] - 2026-12-24
 
 ### Added
 - **One server can reach several Zotero instances** ([#40](https://github.com/introfini/mcp-server-zotero-dev/pull/40), thanks to @mjthoraval). With `ZOTERO_RDP_PORTS=6100,6101`, every tool that talks to Zotero takes an optional `port`, limited to the listed ports and `ZOTERO_RDP_PORT`, which stays the default. Parallel calls to different instances do not cross. With the variable unset nothing changes, except that a call naming another port is refused instead of having its `port` ignored.

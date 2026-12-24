@@ -2,6 +2,11 @@
 
 All notable changes to MCP Server Zotero Dev will be documented in this file.
 
+## [Plugin 1.0.8] - 2026-12-24
+
+### Changed
+- **The XPI itself declares Zotero 11** ([#27](https://github.com/introfini/mcp-server-zotero-dev/issues/27)). 1.0.7 already runs on Zotero 11, but only because the update feed says so: its own manifest still ends at `10.0.*`. Installed on Zotero 11 while the feed on GitHub cannot be reached (offline, or behind a firewall that blocks it), it stayed disabled. The manifest now declares `11.*`, so the install no longer depends on the feed. The plugin's code is the same as in 1.0.7.
+
 ## [1.2.1] - 2026-12-24
 
 ### Fixed

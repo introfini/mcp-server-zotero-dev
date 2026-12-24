@@ -3,8 +3,8 @@
     "mcp-rdp@zotero.org": {
       "updates": [
         {
-          "version": "1.0.7",
-          "update_link": "https://github.com/introfini/mcp-server-zotero-dev/releases/download/plugin-v1.0.7/zotero-mcp-bridge-1.0.7.xpi",
+          "version": "1.0.8",
+          "update_link": "https://github.com/introfini/mcp-server-zotero-dev/releases/download/plugin-v1.0.8/zotero-mcp-bridge-1.0.8.xpi",
           "applications": {
             "zotero": {
               "strict_min_version": "6.999",

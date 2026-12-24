@@ -11,6 +11,8 @@ All notable changes to MCP Server Zotero Dev will be documented in this file.
 - **`zotero_plugin_list` never said where a plugin was loaded from.** It read `installPath`, which Zotero's add-on objects do not have, so a development build running from a folder looked the same as the released XPI with the same version. Each plugin now has a `Loaded from` line with the path of its XPI or folder, and one that runs from a folder is marked `[dev]`.
 - **`zotero_plugin_reload` without an ID did not find a plugin loaded from a folder.** It looked for `build` or `dist` in the same missing field, so only temporarily installed plugins were found. It now picks the plugin that runs from a folder or is temporarily installed, wherever the folder is.
 - **`zotero_plugin_list` cut long descriptions in the middle of a word.** They now end at a word, with an ellipsis.
+- **`zotero_get_styles` and `zotero_screenshot` failed on a selector with double quotes.** The selector went unescaped into the "Element not found" message inside the evaluated code, so `input[name="q"]` failed with a `SyntaxError` whether or not the element existed, and a selector written for it could run code. It is now passed as a string literal, as the other arguments are since 1.2.1.
+- **`zotero_plugin_install` ignored a `profile` guard that was blank or not a string**, and installed into whichever profile was running. It now refuses, before connecting.
 
 ## [Plugin 1.0.8] - 2026-12-24
 

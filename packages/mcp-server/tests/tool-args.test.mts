@@ -204,6 +204,28 @@ describe("numeric and enum arguments are checked before any code is built", () =
   });
 });
 
+describe("a selector that matches nothing is reported as it was given", () => {
+  const document = { querySelector: () => null };
+  const Zotero = { getMainWindow: () => ({ document }) };
+
+  describe.each([
+    ["zotero_get_styles", (selector: string) => handleGetStyles({ selector })],
+    ["zotero_screenshot", (selector: string) => handleScreenshot({ target: "element", selector })],
+  ])("%s", (_tool, call) => {
+    it.each([
+      ["an attribute in double quotes", 'input[name="q"]'],
+      ["an escaped character", "#a\\:b"],
+      ["code after a quote", `#x" + (${INJECT}) + "`],
+    ])("%s", async (_label, selector) => {
+      // The stub's reply is not a real result, so the handler may throw on it.
+      await call(selector).catch(() => undefined);
+      const reply = await new Function("Zotero", `return (${session.codes[0].trim()});`)(Zotero);
+      expect(JSON.parse(reply)).toEqual({ error: `Element not found: ${selector}` });
+      expect(g.__injected).toBeUndefined();
+    });
+  });
+});
+
 describe("zotero_plugin_install hands Zotero a URL that names the file", () => {
   const dir = mkdtempSync(join(tmpdir(), "mcp-xpi-"));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -218,6 +240,26 @@ describe("zotero_plugin_install hands Zotero a URL that names the file", () => {
     expect(url).toMatch(/^file:\/\/\//);
     expect(url).toContain("bridge%20%231%20100%2541.xpi");
     expect(fileURLToPath(url)).toBe(path);
+  });
+
+  // Ignoring it would install into whichever profile is running.
+  it.each([["an empty string", ""], ["blanks", "  "], ["a number", 3], ["a list", ["dev"]]])(
+    "refuses a profile guard that is %s, before connecting",
+    async (_label, profile) => {
+      const path = join(dir, "guarded.xpi");
+      writeFileSync(path, "not a real xpi");
+      await expect(handlePluginInstall({ path, profile })).rejects.toThrow(/^Invalid profile: /);
+      expect(session.codes).toEqual([]);
+    }
+  );
+
+  it("passes a profile guard on, and none when it is absent", async () => {
+    const path = join(dir, "guarded.xpi");
+    writeFileSync(path, "not a real xpi");
+    await handlePluginInstall({ path, profile: " dev " }).catch(() => undefined);
+    await handlePluginInstall({ path }).catch(() => undefined);
+    await handlePluginInstall({ path, profile: null }).catch(() => undefined);
+    expect(session.codes.map((c) => /const guard = (.*);/.exec(c)?.[1])).toEqual(['"dev"', "null", "null"]);
   });
 
   it("refuses a path that is not a string", async () => {

@@ -319,7 +319,16 @@ export async function handlePluginInstall(
     throw new Error("File must have .xpi extension");
   }
 
-  const profileGuard = typeof args.profile === "string" && args.profile.trim() ? args.profile.trim() : undefined;
+  // A guard that cannot be used is refused: ignoring it would install into
+  // whichever profile is running.
+  const profile = args.profile ?? undefined;
+  if (profile !== undefined && (typeof profile !== "string" || !profile.trim())) {
+    throw new Error(
+      `Invalid profile: expected part of a profile directory's path, got ${JSON.stringify(profile)}. ` +
+        "Leave it out to install into the running profile."
+    );
+  }
+  const profileGuard = profile?.trim();
 
   const client = await getRdpClient();
 

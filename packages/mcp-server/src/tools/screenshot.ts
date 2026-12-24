@@ -172,7 +172,7 @@ function buildScreenshotCode(options: ScreenshotOptions): string {
             ? `
           element = win.document.querySelector(${JSON.stringify(selector)});
           if (!element) {
-            return JSON.stringify({ error: "Element not found: ${selector}" });
+            return JSON.stringify({ error: "Element not found: " + ${JSON.stringify(selector)} });
           }
         `
             : ""

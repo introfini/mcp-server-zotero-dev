@@ -373,7 +373,7 @@ export async function handleGetStyles(
 
       const el = win.document.querySelector(${JSON.stringify(selector)});
       if (!el) {
-        return JSON.stringify({ error: "Element not found: ${selector}" });
+        return JSON.stringify({ error: "Element not found: " + ${JSON.stringify(selector)} });
       }
 
       const computed = win.getComputedStyle(el);

@@ -32,7 +32,15 @@ export interface RDPClientOptions {
   reconnectDelay?: number;
   maxReconnectAttempts?: number;
   timeout?: number;
+  /**
+   * How long to wait for the initial RDP greeting after TCP connects (ms).
+   * Defaults to `min(timeout, 15000)` so a long request timeout does not hold
+   * callers on a stuck socket while still tolerating a busy main thread.
+   */
+  greetingTimeout?: number;
 }
+
+const DEFAULT_GREETING_TIMEOUT_MS = 15000;
 
 const DEFAULT_OPTIONS: Required<RDPClientOptions> = {
   host: "127.0.0.1",
@@ -40,7 +48,33 @@ const DEFAULT_OPTIONS: Required<RDPClientOptions> = {
   reconnectDelay: 1000,
   maxReconnectAttempts: 3,
   timeout: 30000,
+  greetingTimeout: DEFAULT_GREETING_TIMEOUT_MS,
 };
+
+class GreetingTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GreetingTimeoutError";
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, onTimeout: () => Error): Promise<T> {
+  // Absorb any later rejection from the shared promise if this caller leaves on timeout first.
+  promise.catch(() => {});
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(onTimeout()), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
 
 /**
  * How long to trust a cached console actor before refreshing (ms)
@@ -100,10 +134,20 @@ export class RDPClient extends EventEmitter {
   private connecting: Promise<void> | null = null;
   // The reconnect in flight, shared the same way (see reconnect()).
   private reconnecting: Promise<void> | null = null;
+  // Scheduled automatic reconnect from handleClose(), cancelled on disconnect().
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  // Incremented on explicit disconnect() so in-flight retries abort cleanly.
+  private disconnectGeneration = 0;
 
   constructor(options: Partial<RDPClientOptions> = {}) {
     super();
-    this.options = { ...DEFAULT_OPTIONS, ...options };
+    this.options = {
+      ...DEFAULT_OPTIONS,
+      ...options,
+      greetingTimeout:
+        options.greetingTimeout ??
+        Math.min(options.timeout ?? DEFAULT_OPTIONS.timeout, DEFAULT_GREETING_TIMEOUT_MS),
+    };
     this.state = createConnectionState();
   }
 
@@ -119,20 +163,67 @@ export class RDPClient extends EventEmitter {
    * isConnected() is still false, and without this guard each opened its own
    * socket on this client and raced the intro packet, so every call failed.
    */
-  async connect(): Promise<void> {
+  async connect(opts: { timeoutMs?: number } = {}): Promise<void> {
     if (this.state.connected && this.socket) {
       return;
     }
     if (!this.connecting) {
-      this.connecting = this.openConnection().finally(() => {
+      const generation = this.disconnectGeneration;
+      this.connecting = this.openWithGreetingRetry(generation).finally(() => {
         this.connecting = null;
       });
     }
-    return this.connecting;
+    return this.waitForAttempt(this.connecting, opts.timeoutMs);
+  }
+
+  private waitForAttempt(attempt: Promise<void>, timeoutMs?: number): Promise<void> {
+    return this.waitAtMost(
+      attempt,
+      timeoutMs,
+      (seconds) =>
+        `Timed out waiting to connect to Zotero RDP at ${this.options.host}:${this.options.port} ` +
+        `within ${seconds} s.`
+    );
+  }
+
+  /** Wait for work other calls may share. A caller that runs out of time leaves; the work goes on. */
+  private waitAtMost<T>(work: Promise<T>, timeoutMs: number | undefined, message: (seconds: number) => string): Promise<T> {
+    if (timeoutMs === undefined || !Number.isFinite(timeoutMs)) {
+      return work;
+    }
+    return withTimeout(work, timeoutMs, () => new Error(message(timeoutMs / 1000)));
   }
 
   /**
-   * Open the socket and wait for the intro packet. Only connect() calls this.
+   * Check the connection and replace it if it is dead; resolves to whether it
+   * was alive. The check runs on the client's own timeout, never on a
+   * caller's: a failed check drops the connection and every evaluation in
+   * flight on it, and a caller in a hurry is no evidence that it is dead.
+   */
+  private async checkHealthOrReconnect(): Promise<boolean> {
+    if (await this.checkHealth()) return true;
+    await this.reconnect();
+    return false;
+  }
+
+  /**
+   * Retry once on a fresh socket when TCP connects without an RDP greeting:
+   * a listener reopened and closed mid-reconnect can leave the accepted socket
+   * un-greeted while the next connection succeeds immediately (#52).
+   */
+  private async openWithGreetingRetry(generation: number): Promise<void> {
+    try {
+      await this.openConnection();
+    } catch (error) {
+      if (!(error instanceof GreetingTimeoutError) || this.disconnectGeneration !== generation) {
+        throw error;
+      }
+      await this.openConnection();
+    }
+  }
+
+  /**
+   * Open the socket and wait for the intro packet. Only openWithGreetingRetry() calls this.
    */
   private openConnection(): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -164,20 +255,25 @@ export class RDPClient extends EventEmitter {
       // late data went into the new connection's framing buffer (#35).
       const isCurrent = () => this.socket === socket;
 
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
+
       // A port that accepts the TCP connection but never sends the intro (not
       // a DevTools server, or one that is stuck) must fail the attempt. The
       // socket's inactivity timeout did that until it was removed (below).
       const introTimer = setTimeout(() => {
         if (introReceived) return;
         this.removeListener("message", handleIntro);
-        if (isCurrent()) this.disconnect();
+        if (isCurrent()) this.closeCurrentSocket();
         reject(
-          new Error(
+          new GreetingTimeoutError(
             `No RDP greeting from ${this.options.host}:${this.options.port} within ` +
-              `${this.options.timeout / 1000} s. Is it the MCP Bridge for Zotero's port?`
+              `${this.options.greetingTimeout / 1000} s. Is it the MCP Bridge for Zotero's port?`
           )
         );
-      }, this.options.timeout);
+      }, this.options.greetingTimeout);
 
       // Handler for the intro packet that arrives immediately after connection
       const handleIntro = (message: RDPResponse) => {
@@ -256,6 +352,16 @@ export class RDPClient extends EventEmitter {
    * Disconnect from the RDP server
    */
   disconnect(): void {
+    this.disconnectGeneration++;
+    this.closeCurrentSocket();
+  }
+
+  /** Tear down the active socket and pending requests without marking a manual disconnect. */
+  private closeCurrentSocket(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     // Stop keepalive timer
     this.stopKeepalive();
 
@@ -656,7 +762,7 @@ export class RDPClient extends EventEmitter {
     // Check connection state and reconnect if needed
     if (!this.isConnected()) {
       if (retryCount < maxRetries) {
-        await this.reconnect();
+        await this.reconnect(opts.timeoutMs);
         return this.evaluateJS(code, opts, retryCount + 1);
       }
       throw new Error(
@@ -670,9 +776,14 @@ export class RDPClient extends EventEmitter {
     // Proactive health check if it's been a while since last success
     // This catches stale connections before they cause errors
     if (this.shouldCheckHealth() && retryCount === 0) {
-      const healthy = await this.checkHealth();
+      const healthy = await this.waitAtMost(
+        this.checkHealthOrReconnect(),
+        opts.timeoutMs,
+        (seconds) =>
+          `Zotero did not answer within ${seconds} s, so the code was not sent. Zotero is busy ` +
+          "or its connection is stuck; try again, or allow more time."
+      );
       if (!healthy) {
-        await this.reconnect();
         return this.evaluateJS(code, opts, retryCount + 1);
       }
     }
@@ -685,7 +796,7 @@ export class RDPClient extends EventEmitter {
 
     // Ensure we have a console actor
     if (!this.state.consoleActor) {
-      await this.acquireConsoleActor();
+      await this.acquireConsoleActor(opts.timeoutMs);
       this.consoleActorCachedAt = Date.now();
     }
 
@@ -754,7 +865,7 @@ export class RDPClient extends EventEmitter {
       if (isConnectionError) {
         let reconnected = false;
         try {
-          await this.reconnect();
+          await this.reconnect(opts.timeoutMs);
           reconnected = true;
         } catch {
           // Reconnect failure is secondary; report the original drop.
@@ -791,7 +902,11 @@ export class RDPClient extends EventEmitter {
    * attempt, and its caller reported a failed reconnection while Zotero was
    * up (#35).
    */
-  private reconnect(): Promise<void> {
+  private reconnect(timeoutMs?: number): Promise<void> {
+    return this.waitForAttempt(this.startOrJoinReconnect(), timeoutMs);
+  }
+
+  private startOrJoinReconnect(): Promise<void> {
     if (this.reconnecting) return this.reconnecting;
     if (this.connecting) return this.connecting;
     this.reconnecting = this.disconnectAndConnect().finally(() => {
@@ -800,19 +915,23 @@ export class RDPClient extends EventEmitter {
     return this.reconnecting;
   }
 
-  /** The reconnect itself. Only reconnect() calls this. */
+  /** The reconnect itself. Only startOrJoinReconnect() calls this. */
   private async disconnectAndConnect(): Promise<void> {
+    const generation = this.disconnectGeneration;
     // Clear all cached state - actors are definitely invalid after reconnect
     this.invalidateActorCache();
     this.state.root = undefined;
     this.consoleActorCachedAt = 0;
 
-    // Disconnect cleanly (this also clears pending requests)
-    this.disconnect();
+    // Close the active socket cleanly without flagging a manual disconnect
+    this.closeCurrentSocket();
 
     // Small delay before reconnect - gives Zotero time to clean up
     // Based on Bug 1544716: immediate reconnect often fails
     await this.delay(100);
+    if (this.disconnectGeneration !== generation) {
+      throw new Error("Connection closed");
+    }
 
     // Reconnect
     await this.connect();
@@ -850,7 +969,7 @@ export class RDPClient extends EventEmitter {
    * right after a window opened or closed, while a single retry by hand
    * brought the actor back every time.
    */
-  private async acquireConsoleActor(): Promise<void> {
+  private async acquireConsoleActor(timeoutMs?: number): Promise<void> {
     const delays = [250, 1000];
     for (let attempt = 0; ; attempt++) {
       try {
@@ -860,7 +979,7 @@ export class RDPClient extends EventEmitter {
         if (attempt >= delays.length) throw error;
         this.invalidateActorCache();
         await this.delay(delays[attempt]);
-        if (attempt === delays.length - 1) await this.reconnect();
+        if (attempt === delays.length - 1) await this.reconnect(timeoutMs);
       }
     }
   }
@@ -1209,7 +1328,8 @@ export class RDPClient extends EventEmitter {
       // Attempt reconnection
       if (this.reconnectAttempts < this.options.maxReconnectAttempts) {
         this.reconnectAttempts++;
-        setTimeout(() => {
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = null;
           this.emit("reconnecting", this.reconnectAttempts);
           this.connect().catch(() => {
             // Reconnection failed, will try again if attempts remain

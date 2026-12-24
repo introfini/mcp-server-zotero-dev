@@ -116,11 +116,11 @@ export async function handleExecuteJs(
     throw new Error("Missing required parameter: code");
   }
 
-  const client = await getRdpClient();
-
   // Per-call timeout, seconds -> ms, within [1 s, 10 min].
   const seconds = typeof args.timeout === "number" && Number.isFinite(args.timeout) ? args.timeout : 30;
   const timeoutMs = Math.round(Math.min(600, Math.max(1, seconds)) * 1000);
+
+  const client = await getRdpClient({ timeoutMs });
 
   // Wrapped in an IIFE when it needs one; see js-wrap.ts.
   const { response } = await evaluateUserCode(client, code, { timeoutMs });

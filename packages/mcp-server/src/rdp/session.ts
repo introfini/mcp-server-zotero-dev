@@ -29,9 +29,10 @@ export function getConfig(): Config {
 /**
  * Get or create the RDP client for the Zotero instance of the call in
  * progress, connecting it if it is not connected: the call's `port` argument
- * (see utils/targets.ts), else ZOTERO_RDP_PORT.
+ * (see utils/targets.ts), else ZOTERO_RDP_PORT. `timeoutMs` bounds this
+ * caller's wait for the connection, not the attempt other calls share.
  */
-export async function getRdpClient(): Promise<RDPClient> {
+export async function getRdpClient(opts: { timeoutMs?: number } = {}): Promise<RDPClient> {
   const { rdp } = getConfig();
   const port = portContext.getStore() ?? rdp.port;
   let client = rdpClients.get(port);
@@ -44,7 +45,7 @@ export async function getRdpClient(): Promise<RDPClient> {
   }
 
   if (!client.isConnected()) {
-    await client.connect();
+    await client.connect(opts);
   }
 
   return client;

@@ -15,6 +15,7 @@
  * No Zotero is needed.
  */
 import { readdirSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -73,6 +74,24 @@ describe("rdp/session", () => {
   it("disconnectRdpClient() is safe before any connection was made", async () => {
     const { disconnectRdpClient } = await import("../src/rdp/session.js");
     expect(() => disconnectRdpClient()).not.toThrow();
+  });
+
+  it("bounds zotero_execute_js's wait for the connection by its own timeout (#52)", async () => {
+    // Accepts the TCP connection and never greets.
+    const silent = createServer(() => {});
+    await new Promise<void>((r) => silent.listen(0, "127.0.0.1", r));
+    const { portContext } = await import("../src/utils/targets.js");
+    const { disconnectRdpClient } = await import("../src/rdp/session.js");
+    const { handleExecuteJs } = await import("../src/tools/execute.js");
+    const port = (silent.address() as AddressInfo).port;
+    try {
+      const t0 = Date.now();
+      await expect(portContext.run(port, () => handleExecuteJs({ code: "1", timeout: 1 }))).rejects.toThrow(/Timed out waiting to connect.*within 1 s/);
+      expect(Date.now() - t0).toBeLessThan(3000);
+    } finally {
+      disconnectRdpClient();
+      silent.close();
+    }
   });
 
   // Two scripted servers stand in for two Zotero instances. That is

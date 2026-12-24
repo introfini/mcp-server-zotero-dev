@@ -11,7 +11,7 @@
  */
 import net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { RDPClient } from "../src/rdp/index.js";
+import { RDPClient, type RDPClientOptions } from "../src/rdp/index.js";
 import { FakeRdp, fakeCode, type FakeOptions } from "./fake-rdp.mjs";
 
 type Packet = Record<string, unknown>;
@@ -144,11 +144,17 @@ function zoteroLike(conn: Conn, msg: Packet): void {
   }
 }
 
-function clientFor(port: number, timeout = 2000): RDPClient {
-  const client = new RDPClient({ host: "127.0.0.1", port, timeout });
+function clientFor(port: number, timeoutOrOpts: number | Partial<RDPClientOptions> = 2000): RDPClient {
+  const opts = typeof timeoutOrOpts === "number" ? { timeout: timeoutOrOpts } : timeoutOrOpts;
+  const client = new RDPClient({ host: "127.0.0.1", port, ...opts });
   client.setKeepaliveEnabled(false);
   clients.push(client);
   return client;
+}
+
+/** As if nothing had succeeded for a while: the next evaluation checks the connection first. */
+function healthCheckDue(client: RDPClient): void {
+  (client as unknown as { lastSuccessfulOperation: number }).lastSuccessfulOperation = 0;
 }
 
 describe("a reply that arrives after its request timed out (#35 item 1)", () => {
@@ -380,6 +386,145 @@ describe("timeouts", () => {
     } finally {
       await new Promise<void>((r) => silent.close(() => r()));
     }
+  });
+
+  it("uses greetingTimeout rather than a long request timeout and retries only once on a silent port (#52)", async () => {
+    const server = await rdpServer(zoteroLike, { introDelayMs: () => 60_000 });
+    const client = clientFor(server.port, { timeout: 10_000, greetingTimeout: 100 });
+    const t0 = Date.now();
+    await expect(client.connect()).rejects.toThrow(/No RDP greeting.*within 0\.1 s/);
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(server.conns).toHaveLength(2);
+  });
+
+  it("retries once on a fresh socket when the first connection accepts TCP but never sends the greeting (#52)", async () => {
+    // Connection 0 accepts TCP and stays silent; connection 1 greets and works.
+    const server = await rdpServer(zoteroLike, {
+      introDelayMs: (i) => (i === 0 ? 60_000 : 0),
+    });
+    const client = clientFor(server.port, { timeout: 5000, greetingTimeout: 120 });
+    await client.connect();
+    expect(server.conns).toHaveLength(2);
+    expect((await client.evaluateJS("ok")).result).toBe("ok");
+  });
+
+  it("recovers when an automatic reconnect lands on an un-greeted socket while a call is waiting (#52)", async () => {
+    // Connection 0 greets and drops; connection 1 (auto-reconnect) accepts TCP
+    // without greeting; connection 2 (the retry) greets normally.
+    const server = await rdpServer(zoteroLike, {
+      introDelayMs: (i) => (i === 1 ? 60_000 : 0),
+    });
+    const client = clientFor(server.port, {
+      timeout: 5000,
+      greetingTimeout: 120,
+      reconnectDelay: 30,
+    });
+    await client.connect();
+    expect((await client.evaluateJS("before")).result).toBe("before");
+
+    // Simulate the listener closing the first connection while reopening.
+    const reconnecting = new Promise<void>((resolve) => {
+      client.once("reconnecting", () => resolve());
+    });
+    server.conns[0].sock.destroy();
+    await reconnecting;
+    // Wait until the auto-reconnect socket (conn 1) has been accepted and is stuck.
+    while (server.conns.length < 2) await delay(10);
+
+    const res = await client.evaluateJS("after-drop", { timeoutMs: 2000 });
+    expect(res.result).toBe("after-drop");
+    expect(server.conns).toHaveLength(3);
+  });
+
+  it("bounds a call's wait on a shared connection attempt by its own timeoutMs (#52)", async () => {
+    const server = await rdpServer(zoteroLike, {
+      introDelayMs: () => 400,
+    });
+    const client = clientFor(server.port, { timeout: 5000, greetingTimeout: 2000 });
+    const shared = client.connect();
+    while (server.conns.length < 1) await delay(10);
+
+    const t0 = Date.now();
+    await expect(client.evaluateJS("impatient", { timeoutMs: 120 })).rejects.toThrow(/timed out|within 0\.12 s/i);
+    expect(Date.now() - t0).toBeLessThan(350);
+
+    // The impatient caller's timeout must not tear down the shared attempt.
+    await expect(shared).resolves.toBeUndefined();
+    expect((await client.evaluateJS("patient")).result).toBe("patient");
+  });
+
+  // The health check decides whether the connection is dead, for every call on
+  // it. A caller's timeoutMs says how long that caller waits, nothing more.
+  it("does not drop a busy connection, and the evaluation running on it, for a call with a short timeoutMs", async () => {
+    let busy = false;
+    const zotero = mainThread();
+    const server = await rdpServer((conn, msg) => {
+      if (busy) zotero.reply(() => zoteroLike(conn, msg));
+      else if (msg.text === "long") zotero.reply(() => zoteroLike(conn, msg));
+      else zoteroLike(conn, msg);
+    });
+    const client = clientFor(server.port, 5000);
+    await client.connect();
+    await client.evaluateJS("warm up");
+    const long = client.evaluateJS("long");
+    busy = true;
+    healthCheckDue(client);
+
+    const t0 = Date.now();
+    await expect(client.evaluateJS("impatient", { timeoutMs: 120 })).rejects.toThrow(/did not answer within 0\.12 s.*was not sent/s);
+    expect(Date.now() - t0).toBeLessThan(1000);
+
+    zotero.release();
+    expect((await long).result).toBe("long");
+    expect((await client.evaluateJS("next")).result).toBe("next");
+    expect(server.conns).toHaveLength(1);
+  });
+
+  it("finds a dead connection in the client's timeout, however long the call's timeoutMs is", async () => {
+    let dead = false;
+    const server = await rdpServer((conn, msg) => {
+      if (!(dead && conn.index === 0)) zoteroLike(conn, msg);
+    });
+    const client = clientFor(server.port, 300);
+    await client.connect();
+    await client.evaluateJS("warm up");
+    dead = true;
+    healthCheckDue(client);
+
+    const t0 = Date.now();
+    expect((await client.evaluateJS("patient", { timeoutMs: 5000 })).result).toBe("patient");
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(server.conns).toHaveLength(2);
+  });
+
+  it("replaces a dead connection even when the call that found it gave up first", async () => {
+    let dead = false;
+    const server = await rdpServer((conn, msg) => {
+      if (!(dead && conn.index === 0)) zoteroLike(conn, msg);
+    });
+    const client = clientFor(server.port, 400);
+    await client.connect();
+    await client.evaluateJS("warm up");
+    dead = true;
+    healthCheckDue(client);
+
+    await expect(client.evaluateJS("impatient", { timeoutMs: 80 })).rejects.toThrow(/was not sent/);
+    while (server.conns.length < 2) await delay(20);
+    expect((await client.evaluateJS("next", { timeoutMs: 80 })).result).toBe("next");
+  });
+
+  it("does not open a retry socket if disconnect() is called while waiting for the greeting", async () => {
+    const server = await rdpServer(zoteroLike, {
+      introDelayMs: () => 60_000,
+    });
+    const client = clientFor(server.port, { timeout: 5000, greetingTimeout: 120 });
+    const pending = client.connect();
+    while (server.conns.length < 1) await delay(10);
+
+    client.disconnect();
+    await expect(pending).rejects.toThrow(/closed before Zotero answered/);
+    await delay(250);
+    expect(server.conns).toHaveLength(1);
   });
 });
 
